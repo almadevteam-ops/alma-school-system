@@ -1141,10 +1141,20 @@
   document.addEventListener('visibilitychange', function () { if (!document.hidden) tick(); });
 })();
 
-// דשבורד גבייה: סימון הכול / ניקוי של בחירת החודשים.
-document.addEventListener('click', function (e) {
-  var b = e.target.closest ? e.target.closest('[data-mset]') : null; if (!b) return;
-  var on = b.getAttribute('data-mset') === 'all';
-  var f = b.closest('form'); if (!f) return;
-  f.querySelectorAll('.mchip input').forEach(function (c) { c.checked = on; });
-});
+// דשבורד גבייה: סימון/ביטול חודש מעדכן מיד; סימון הכול / ניקוי.
+(function () {
+  var t = null;
+  function go(f) { clearTimeout(t); t = setTimeout(function () { f.submit(); }, 350); }
+  document.addEventListener('change', function (e) {
+    var c = e.target;
+    if (!c.matches || !c.matches('.dashf .mchip input')) return;
+    go(c.closest('form'));
+  });
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('[data-mset]') : null; if (!b) return;
+    var on = b.getAttribute('data-mset') === 'all';
+    var f = b.closest('form'); if (!f) return;
+    f.querySelectorAll('.mchip input').forEach(function (c) { c.checked = on; });
+    go(f);
+  });
+})();

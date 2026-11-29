@@ -5,10 +5,10 @@ $cur = school_month_now();
 $ids = array_map('intval', db()->query("SELECT DISTINCT f.id FROM families f JOIN students s ON s.family_id = f.id AND s.archived_at IS NULL")->fetchAll(PDO::FETCH_COLUMN));
 $data = collection_data($ids);
 $meth = db()->query('SELECT id, method FROM families')->fetchAll(PDO::FETCH_KEY_PAIR);
-// בחירת חודשים (קיבוץ חופשי). ברירת מחדל: כל השנה.
-$pick = isset($_GET['m']) ? array_values(array_unique(array_filter(array_map('intval', (array)$_GET['m']), fn($x) => $x >= 1 && $x <= 12))) : range(1, 12);
-if (!$pick) $pick = range(1, 12);
-sort($pick);
+// בחירת חודשים (קיבוץ חופשי). ברירת מחדל: שום חודש לא מסומן, והנתונים מוצגים לכל השנה.
+$sel = isset($_GET['m']) ? array_values(array_unique(array_filter(array_map('intval', (array)$_GET['m']), fn($x) => $x >= 1 && $x <= 12))) : [];
+sort($sel);
+$pick = $sel ?: range(1, 12);
 $z = fn() => ['ex' => 0.0, 'co' => 0.0, 'miss' => 0.0, 'wip' => 0.0, 'ref' => 0.0, 'fut' => 0.0, 'n' => 0];
 $S = []; for ($m = 1; $m <= 12; $m++) $S[$m] = $z();
 $fam = ['paid' => 0, 'part' => 0, 'none' => 0, 'fut' => 0]; $byMeth = [];
@@ -32,17 +32,17 @@ $T = $z(); foreach ($pick as $m) foreach ($T as $k => $_) $T[$k] += $S[$m][$k];
 $pct = fn(float $a, float $b): int => $b > 0.004 ? (int)round($a / $b * 100) : 0;
 $q = fn(array $ms) => 'dashboard.php?' . http_build_query(['m' => $ms]);
 $presets = ['כל השנה' => range(1, 12), 'עד היום' => range(1, $cur), 'רבעון 1 (ספט׳–נוב׳)' => [1, 2, 3], 'רבעון 2 (דצמ׳–פבר׳)' => [4, 5, 6], 'רבעון 3 (מרץ–מאי)' => [7, 8, 9], 'רבעון 4 (יוני–אוג׳)' => [10, 11, 12], 'מחצית א׳ (ספט׳–ינו׳)' => [1, 2, 3, 4, 5], 'מחצית ב׳ (פבר׳–אוג׳)' => [6, 7, 8, 9, 10, 11, 12]];
-$gl = count($pick) === 12 ? 'כל השנה' : implode(', ', array_map(fn($m) => SCHOOL_MONTHS[$m], $pick));
+$gl = !$sel || count($sel) === 12 ? 'כל השנה' : implode(', ', array_map(fn($m) => SCHOOL_MONTHS[$m], $pick));
 $bar = fn(float $a, float $b) => '<svg class="pbar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="bg" width="100" height="8"/><rect class="fg" width="' . min(100, $pct($a, $b)) . '" height="8"/></svg>';
 page_head('דשבורד גבייה');
 ?>
 <h1>דשבורד גבייה <span class="mu">(שכר לימוד לאחר הנחות)</span></h1>
 <p class="subnav"><a class="btn sec" href="collection.php">‹ לגבייה</a> <a class="btn sec" href="monthly.php">סיכום חודשי</a></p>
 <form class="dashf" method="get" action="dashboard.php">
-  <div class="dh"><div><b>חודשים בדשבורד</b><span class="mu"> · אפשר לסמן כמה שרוצים</span></div>
-    <div class="presets"><?php foreach ($presets as $l => $ms) echo '<a class="pre' . ($ms === $pick ? ' hot' : '') . '" href="' . e($q($ms)) . '">' . e($l) . '</a>'; ?></div></div>
-  <div class="mchips"><?php foreach (SCHOOL_MONTHS as $m => $nm) echo '<label class="mchip' . ($m === $cur ? ' cur' : '') . '"><input type="checkbox" name="m[]" value="' . $m . '"' . (in_array($m, $pick, true) ? ' checked' : '') . '><span>' . e($nm) . '</span></label>'; ?></div>
-  <div class="dact"><button>הצגה</button><button type="button" class="sec" data-mset="all">סימון הכול</button><button type="button" class="sec" data-mset="none">ניקוי</button><span class="mu"><i class="cdot" aria-hidden="true"></i> החודש הנוכחי</span></div>
+  <div class="dh"><div><b>חודשים בדשבורד</b><span class="mu"> · סימון חודש מעדכן את הנתונים מיד; בלי סימון – כל השנה</span></div>
+    <div class="presets"><?php foreach ($presets as $l => $ms) echo '<a class="pre' . ($ms === $sel ? ' hot' : '') . '" href="' . e($q($ms)) . '">' . e($l) . '</a>'; ?></div></div>
+  <div class="mchips"><?php foreach (SCHOOL_MONTHS as $m => $nm) echo '<label class="mchip' . ($m === $cur ? ' cur' : '') . '"><input type="checkbox" name="m[]" value="' . $m . '"' . (in_array($m, $sel, true) ? ' checked' : '') . '><span>' . e($nm) . '</span></label>'; ?></div>
+  <div class="dact"><button type="button" class="sec" data-mset="all">סימון הכול</button><button type="button" class="sec" data-mset="none">ניקוי</button><span class="mu"><i class="cdot" aria-hidden="true"></i> החודש הנוכחי</span></div>
 </form>
 <h2>סך הכול: <?= e($gl) ?></h2>
 <div class="tiles">
