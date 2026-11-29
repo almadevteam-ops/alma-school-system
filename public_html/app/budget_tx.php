@@ -240,7 +240,7 @@ page_head('תקציב – תנועות');
 <?php if ($rows): ?>
 <form method="post" class="autosave" action="<?= e($self) ?>"><?= csrf_field() ?><input type="hidden" name="act" value="save">
 <div class="bar"><span class="asv mu" role="status" aria-live="polite">שינויים בקטגוריה, בחשבונית ובקבלה נשמרים אוטומטית.</span> <label class="inl"><input type="checkbox" name="learn" value="1" checked> זכרי שיוך של תנועה שלא שויכה (לפי שם הספק) גם לפעם הבאה</label></div>
-<div class="card sc"><table>
+<div class="card sc"><table class="txq">
 <tr><th><?= $sortLink('d', 'תאריך') ?></th><th><?= $sortLink('n', 'שם') ?></th><th>תיאור</th><th>אסמכתה</th><th><?= $sortLink('a', 'סכום') ?></th><th><?= $sortLink('c', 'קטגוריה') ?></th><th><?= $sortLink('u', 'יחידה') ?></th><th>חשבונית</th><th>קבלה</th><?= $hasPay ? '<th>שולם</th>' : '' ?><th></th></tr>
 <?php foreach ($rows as $r): $id = (int)$r['id'];
   $mk = substr($r['tx_date'], 0, 7);
@@ -252,7 +252,7 @@ page_head('תקציב – תנועות');
 <td><select name="cat[<?= $id ?>]"><?= $opt($cats, $r['category'], '— לא משויך —') ?></select></td><td><select name="unit[<?= $id ?>]" aria-label="יחידה"><?= $opt($units, (string)$r['unit']) ?></select></td>
 <?php foreach (['inv' => ['has_invoice', 'חשבונית'], 'rec' => ['has_receipt', 'קבלה']] as $k => [$col, $lb]): ?><td class="bdc"><input type="checkbox" name="<?= $k ?>[<?= $id ?>]" value="1"<?= $r[$col] ? ' checked' : '' ?> aria-label="<?= $lb ?>"><?php if ($hasPay): ?><span class="bdu<?= $r[$col] ? ' on' : '' ?>" data-tx="<?= $id ?>" data-k="<?= $k ?>"><?= bdoc_html($bdocs[$id][$k] ?? []) ?><label class="bdup">+ העלאה<input type="file" accept="application/pdf,image/jpeg,image/png,image/webp" hidden></label></span><?php endif; ?></td><?php endforeach; ?>
 <?php if ($hasPay): ?><td><?php if (!$r['is_income']): ?><input type="checkbox" name="paid[<?= $id ?>]" value="1"<?= $r['paid'] ? ' checked' : '' ?> aria-label="שולם"><?php endif; ?></td><?php endif; ?>
-<td class="n"><a href="<?= e($self . (str_contains($self, '?') ? '&' : '?') . 'edit=' . $id) ?>#edrow">עריכה</a> <button class="dg" name="del" value="<?= $id ?>" data-confirm="למחוק את התנועה?" formnovalidate>מחיקה</button></td></tr>
+<td class="n act"><div class="pacts"><a class="btn sec" href="<?= e($self . (str_contains($self, '?') ? '&' : '?') . 'edit=' . $id) ?>#edrow">עריכה</a><button class="dg" name="del" value="<?= $id ?>" data-confirm="למחוק את התנועה?" formnovalidate>מחיקה</button></div></td></tr>
 <?php if ($inline && (int)$ed['id'] === $id): ?><tr class="edr" id="edrow"><td colspan="<?= $hasPay ? 11 : 10 ?>"><b>עריכת תנועה</b><div class="bar edf"><?= $fields(' form="edform"', $ed) ?>
   <button form="edform">שמירת שינויים</button><a class="btn sec" href="<?= e($self) ?>">ביטול</a>
   <?php if ($hasPay && !$ed['is_income']): ?><button form="edtp" class="sec" data-confirm="להעביר את ההוצאה לחלונית &quot;לתשלום&quot;? היא תוסר מרשימת התנועות ותחזור אליה רק אחרי שתסומן כשולמה.">העברה ל&quot;לתשלום&quot;</button><?php endif; ?></div></td></tr><?php endif; ?>

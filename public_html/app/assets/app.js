@@ -839,7 +839,7 @@
     return worker().then(function (w) { say('מזהה טקסט מהתמונה…'); return w.recognize(src); }).then(function (res) { return clean(res.data.text || ''); });
   }
   function num(s) { s = s.replace(/[^\d.,]/g, ''); if (/,\d{2}$/.test(s) && s.indexOf('.') < 0) s = s.replace(/\./g, '').replace(',', '.'); else s = s.replace(/,/g, ''); var n = parseFloat(s); return isNaN(n) ? null : n; }
-  function amounts(l) { var m = l.match(/\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2}/g) || []; return m.map(num).filter(function (n) { return n !== null; }); }
+  function amounts(l) { var m = l.match(/\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+\.\d{1,2}/g) || [], c = l.match(/(?:₪|ש"ח|שח|ש״ח|NIS)\s*\d+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?\s*(?:₪|ש"ח|שח|ש״ח|NIS)/g) || []; return m.concat(c).map(num).filter(function (n) { return n !== null && n > 0; }); }
   function iso(d, m, y) { y = +y; if (y < 100) y += 2000; d = +d; m = +m; if (m < 1 || m > 12 || d < 1 || d > 31 || y < 2000 || y > 2100) return ''; return y + '-' + ('0' + m).slice(-2) + '-' + ('0' + d).slice(-2); }
   function extract(t) {
     var lines = t.split(/\n/).map(function (l) { return l.replace(/\s+/g, ' ').trim(); }).filter(Boolean), r = {}, flat = lines.join('\n');
@@ -848,7 +848,8 @@
     m = flat.match(/(?:חשבונית(?: מס)?(?: ?\/ ?קבלה)?|קבלה|Invoice)[^\d\n]{0,14}(?:מס(?:'|פר)?\.?|No\.?|#)?\s*:?\s*(\d{3,12})/i); if (m && m[1] !== r.biz) r.ref = m[1];
     var ds = []; (flat.match(/\b\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}\b/g) || []).forEach(function (x) { var p = x.split(/[\/.\-]/), v = iso(p[0], p[1], p[2]); if (v) ds.push(v); });
     if (ds.length) r.date = ds[0]; if (ds.length > 1) { var due = lines.filter(function (l) { return /לתשלום עד|תאריך (?:פירעון|תשלום)|שוטף|Due/i.test(l); }); if (due.length) { var dm = due[0].match(/\b(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})\b/); if (dm) r.due = iso(dm[1], dm[2], dm[3]); } }
-    var best = null; lines.forEach(function (l) { if (/(?:סה"?כ|סך הכל|סכום)[^\n]*(?:לתשלום|כולל|מע"?מ)|לתשלום|total|amount due/i.test(l) && !/לפני מע/.test(l)) amounts(l).forEach(function (a) { if (best === null || a > best) best = a; }); });
+    var best = null, kw = /(?:סה"?כ|סך הכל|סכום|יתרה)[^\n]*(?:לתשלום|כולל|מע"?מ|לחיוב)|לתשלום|total|amount due|סה"?כ|סך הכל/i;
+    lines.forEach(function (l, li) { if (kw.test(l) && !/לפני מע|לתשלום עד|תאריך/.test(l)) { var am = amounts(l); if (!am.length && lines[li + 1]) am = amounts(lines[li + 1]); if (!am.length && li && lines[li - 1]) am = amounts(lines[li - 1]); am.forEach(function (a) { if (best === null || a > best) best = a; }); } });
     if (best === null) { var all = []; lines.forEach(function (l) { all = all.concat(amounts(l)); }); if (all.length) best = Math.max.apply(null, all); }
     if (best !== null) r.total = best;
     var skip = /חשבונית|קבלה|מקור|העתק|עותק|תאריך|טלפון|טל[׳'.]|פקס|כתובת|עוסק|ח\.פ|דף|לכבוד|לקוח|www|@|http|invoice|receipt|original|סה"?כ|מע"?מ|לתשלום|תיאור|בנק|סניף|חשבון|פירוט|\d{3,}/i, sup = '', top = lines.slice(0, 14);
@@ -858,7 +859,9 @@
     m = flat.match(/בנק[^\d\n]{0,10}(\d{2,3})/); if (m) r.bank = m[1]; m = flat.match(/סניף[^\d\n]{0,8}(\d{3,4})/); if (m) r.branch = m[1]; m = flat.match(/(?:ח-ן|חשבון|ח\.ן|חן|Account)[^\d\n]{0,10}(\d{5,12})/i); if (m) r.account = m[1];
     return r;
   }
-  function setv(n, v) { var el = form.elements[n]; if (el && v !== undefined && v !== '' && v !== null && String(el.value).trim() === '') { el.value = v; return true; } return false; }
+  function setv(n, v) { var el = form.elements[n]; if (el && v !== undefined && v !== '' && v !== null && (String(el.value).trim() === '' || el.getAttribute('data-auto'))) { el.value = v; el.setAttribute('data-auto', '1'); return true; } return false; }
+  form.addEventListener('input', function (e) { if (e.isTrusted && e.target.removeAttribute) e.target.removeAttribute('data-auto'); });
+  function clearAuto() { Array.prototype.forEach.call(form.querySelectorAll('[data-auto]'), function (el) { if (el.tagName === 'INPUT' || el.tagName === 'SELECT') el.value = ''; el.removeAttribute('data-auto'); }); }
   function suggest(r) {
     var fd = new FormData(); fd.append('_t', form.elements['_t'].value); fd.append('act', 'suggest'); fd.append('supplier', form.elements['supplier'].value); fd.append('biz_id', form.elements['biz_id'].value);
     return fetch(form.getAttribute('action') || location.pathname, { method: 'POST', body: fd, credentials: 'same-origin' }).then(function (x) { return x.json(); }).then(function (j) {
@@ -870,7 +873,8 @@
   fi.addEventListener('change', function () {
     var f = fi.files && fi.files[0]; if (!f) return; say('קורא את החשבונית…');
     var isPdf = /pdf/i.test(f.type) || /\.pdf$/i.test(f.name);
-    (isPdf ? pdfText(f) : Promise.resolve('')).then(function (t) { var r = extract(t); return (r.total !== undefined || r.biz) ? r : ocr(f).then(extract); }).then(function (r) {
+    clearAuto();
+    (isPdf ? pdfText(f) : Promise.resolve('')).then(function (t) { var r = extract(t); if (r.total !== undefined && r.biz && r.supplier) return r; return ocr(f).then(function (t2) { var o = extract(t2); Object.keys(o).forEach(function (k) { if (r[k] === undefined || r[k] === '') r[k] = o[k]; }); return r; }).catch(function () { return r; }); }).then(function (r) {
       var got = 0;
       got += setv('supplier', r.supplier) ? 1 : 0; got += setv('biz_id', r.biz) ? 1 : 0; got += setv('ref', r.ref) ? 1 : 0; got += setv('inv_date', r.date) ? 1 : 0; got += setv('due_date', r.due) ? 1 : 0; got += setv('total', r.total !== undefined ? r.total.toFixed(2) : '') ? 1 : 0;
       setv('bank', r.bank); setv('branch', r.branch); setv('account', r.account);
@@ -1091,4 +1095,35 @@
   });
   function syncDomKeep() {}
   document.getElementById('bulk-clear').addEventListener('click', function () { pages = []; groups = []; out.innerHTML = ''; act.hidden = true; say(''); fi.value = ''; });
+})();
+
+// נדרים פלוס: חלון כרטיס האשראי המאובטח (אייפרם). הרישום והטעינה פעם אחת בלבד, והאישור נלקח מהשרת שלנו (Callback) ולא מהדפדפן.
+(function () {
+  var box = document.getElementById('ned-card'); if (!box) return;
+  var cfg; try { cfg = JSON.parse(box.getAttribute('data-cfg')); } catch (e) { return; }
+  var fr = document.getElementById('ned-frame'), btn = document.getElementById('ned-pay'), msg = document.getElementById('ned-msg'), sent = false, polls = 0;
+  function say(t, cls) { msg.textContent = t; msg.className = cls || 'mu'; }
+  function post(d) { fr.contentWindow.postMessage(d, '*'); }
+  function poll() {
+    fetch(cfg.poll, { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (j) {
+      if (j.status === 'paid') { say('ההוראה הוקמה ואושרה ✓', 'ok'); var a = document.createElement('a'); a.href = cfg.back; a.textContent = ' חזרה לתיק'; msg.appendChild(a); return; }
+      if (j.status === 'mismatch') { say('נדרים פלוס הקימו הוראה בסכום שונה מהמצופה. יש לבדוק בדף "נדרים פלוס". ' + (j.msg || ''), 'er'); return; }
+      if (++polls < 40) setTimeout(poll, 2000); else say('ההוראה נשלחה, אבל עדיין לא התקבל אישור לשרת שלנו. אפשר לרענן את הדף בעוד רגע או לבדוק בדף "נדרים פלוס".', 'er');
+    }).catch(function () { if (++polls < 40) setTimeout(poll, 3000); });
+  }
+  window.addEventListener('message', function (ev) {
+    if (ev.origin !== cfg.origin || !ev.data) return;
+    if (ev.data.Name === 'Height') fr.style.height = (parseInt(ev.data.Value, 10) + 15) + 'px';
+    else if (ev.data.Name === 'TransactionResponse') {
+      var v = ev.data.Value || {};
+      if (v.Status === 'Error') { sent = false; btn.disabled = false; say('נדרים פלוס: ' + (v.Message || 'שגיאה'), 'er'); }
+      else { say('ההוראה נשלחה, ממתין לאישור מהשרת…'); poll(); }
+    }
+  });
+  fr.onload = function () { post({ Name: 'GetHeight' }); };
+  fr.src = cfg.frame;
+  btn.addEventListener('click', function (e) {
+    if (sent) { e.preventDefault(); return; }
+    sent = true; btn.disabled = true; say('שולח…'); post({ Name: 'FinishTransaction2', Value: cfg.value });
+  });
 })();

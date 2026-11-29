@@ -73,6 +73,7 @@ require_once __DIR__ . '/import.php';
 require_once __DIR__ . '/collection.php';
 require_once __DIR__ . '/mailing.php';
 require_once __DIR__ . '/leads.php';
+require_once __DIR__ . '/nedarim.php';
 require_once __DIR__ . '/notes.php';
 require_once __DIR__ . '/mfa_email.php';
 require_once __DIR__ . '/backup.php';
@@ -253,7 +254,7 @@ function page_head(string $title, bool $nav = true): void {
     foreach ($main as $f => $l)
       echo '<a href="' . $f . '"' . ($f === $on ? ' class="on"' : '') . ' title="' . e($l) . '">' . $ic($icons[$f]) . '<span>' . e($l) . '</span></a>';
     if ($u['role'] === 'admin') {
-      $adm = ['import.php' => 'ייבוא', 'users.php' => 'משתמשים', 'audit.php' => 'יומן פעולות', 'archive.php' => 'ארכיון', 'geo.php' => 'ערים ורחובות', 'settings.php' => 'הגדרות', 'release_notes.php' => 'מה חדש'];
+      $adm = ['import.php' => 'ייבוא', 'users.php' => 'משתמשים', 'audit.php' => 'יומן פעולות', 'archive.php' => 'ארכיון', 'geo.php' => 'ערים ורחובות', 'settings.php' => 'הגדרות', 'nedarim.php' => 'נדרים פלוס', 'release_notes.php' => 'מה חדש'];
       $mnt = ['backups.php' => 'גיבויים', 'backup_log.php' => 'יומן גיבויים', 'health.php' => 'בדיקת מערכת'];
       $bud = ['budget.php' => 'סיכום', 'budget_tx.php' => 'תנועות', 'budget_pay.php' => 'לתשלום', 'budget_suppliers.php' => 'ספקים', 'budget_plan.php' => 'תקציב מול ביצוע', 'budget_recon.php' => 'התאמת בנק', 'budget_cats.php' => 'קטגוריות וכללים'];
       foreach ([['תקציב', 'budget', $bud], ['ניהול', 'admin', $adm], ['תחזוקה', 'maint', $mnt]] as [$tt, $ik, $set]) {

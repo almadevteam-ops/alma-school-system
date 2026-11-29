@@ -362,3 +362,10 @@ tr.mhd td{background:#eef3f8;border-top:2px solid #9db4cc;padding:.5em .6em}
 .bk-top{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:8px}.bk-body{display:flex;gap:14px;align-items:flex-start}
 .bk-th{width:110px;height:auto;border:1px solid var(--ln);border-radius:6px;flex:none}.bk-f{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px 12px;flex:1}.bk-f label{display:flex;flex-direction:column;gap:3px;font-size:.88em}.bk-f label.wide{grid-column:1/-1}.bk-f input,.bk-f select{width:100%;box-sizing:border-box}
 .bk-ac{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}@media(max-width:700px){.bk-body{flex-direction:column}.bk-th{width:90px}}
+/* תנועות תקציב: טבלה קומפקטית שנכנסת במסך */
+.txq{table-layout:auto;width:100%}.txq th,.txq td{padding:7px 5px;vertical-align:top}.txq th{font-size:.88em;line-height:1.2}
+.txq td select{max-width:8.5em;width:100%}.txq td:nth-child(2),.txq td:nth-child(3){min-width:7em;max-width:14em;overflow-wrap:anywhere}
+.txq .bdc{width:110px;max-width:110px}.txq .bdc .bdu{max-width:110px}.txq td.act{width:1%;white-space:normal}
+.txq .pacts{display:grid;grid-template-columns:1fr;gap:5px}.txq .pacts button,.txq .pacts .btn{padding:5px 9px;font-size:.88em;white-space:nowrap;text-align:center}
+.badge{display:inline-block;background:#fff4d6;color:#7a5200;border:1px solid #e8c766;border-radius:10px;padding:1px 8px;font-size:.8em;text-decoration:none;vertical-align:middle}
+.nedfr{width:100%;border:0;height:0;display:block}

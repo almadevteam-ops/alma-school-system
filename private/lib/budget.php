@@ -118,7 +118,7 @@ function budget_import(string $path, string $name, string $by): array {
   $rules = null; $units = budget_units(); $pdo = db();
   $ex = $pdo->prepare('SELECT COUNT(*) FROM budget_tx WHERE tx_date=? AND name=? AND descr=? AND ref=? AND amount=? AND is_income=?'); $inDb = []; $inFile = []; $exIb = $pdo->prepare('SELECT COUNT(*) FROM budget_tx WHERE tx_date=? AND ref=? AND amount=? AND is_income=0');
   $ins = $pdo->prepare('INSERT INTO budget_tx (tx_date,name,descr,ref,amount,is_income,category,unit,has_invoice,has_receipt,created_at,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)');
-  $added = 0; $dup = 0; $bad = 0; $pdo->beginTransaction();
+  $added = 0; $dup = 0; $bad = 0; $maxD = ''; $pdo->beginTransaction();
   try {
     foreach ($rows as $r) {
       if (!array_filter($r, fn($v) => trim((string)$v) !== '')) continue;
@@ -128,6 +128,7 @@ function budget_import(string $path, string $name, string $by): array {
         if ($cr !== null && $cr != 0) { $a = abs($cr); $inc = 1; } elseif ($db !== null && $db != 0) { $a = abs($db); $inc = 0; } else $a = null;
       } else $a = budget_amount($g($r, 'a'));
       if ($d === '' || $a === null) { $bad++; continue; }
+      if ($d > $maxD) $maxD = $d;
       $n = mb_substr($g($r, 'n'), 0, 150); $e = mb_substr($g($r, 'e'), 0, 300); $ref = mb_substr($g($r, 'r'), 0, 100);
       if ($n === '') { $n = mb_substr($e, 0, 150); $e = ''; }
       $n = trim((string)preg_replace('/\s*\(\x{05D9}\)\s*$/u', '', $n)) ?: $n;   // סימון "(י)" בסוף תיאור תנועה בנקאית
@@ -146,6 +147,7 @@ function budget_import(string $path, string $name, string $by): array {
     }
     $pdo->commit();
   } catch (Throwable $t) { $pdo->rollBack(); throw $t; }
+  budget_note_import('bank', $maxD);
   return [$added, $dup, $bad];
 }
 
@@ -172,10 +174,18 @@ function budget_has_card(): bool {
 /** תאריך התנועה האחרונה לכל מקור יבוא: [בנק, אשראי, מועד היבוא האחרון]. בנק = תנועות שאינן מפירוט האשראי. */
 function budget_last_imports(): array {
   $pdo = db(); $card = budget_has_card();
-  $bank = $pdo->query('SELECT MAX(tx_date) FROM budget_tx' . ($card ? " WHERE src = ''" : ''))->fetchColumn() ?: null;
-  $cd = $card ? ($pdo->query("SELECT MAX(tx_date) FROM budget_tx WHERE src IN ('card','cardok')")->fetchColumn() ?: null) : null;
+  $bank = setting_get('budget_last_bank', '') ?: null; $cd = $card ? (setting_get('budget_last_card', '') ?: null) : null;
+  if ($bank === null) {   // עוד לא נרשם יבוא: מהתנועות שאינן הוזנו ידנית באותו יום ושאינן מחשבוניות לתשלום
+    try { $bank = $pdo->query('SELECT MAX(tx_date) FROM budget_tx WHERE payable_id IS NULL AND tx_date < DATE(created_at)' . ($card ? " AND src = ''" : ''))->fetchColumn() ?: null; } catch (Throwable $t) { $bank = $pdo->query('SELECT MAX(tx_date) FROM budget_tx WHERE tx_date < DATE(created_at)')->fetchColumn() ?: null; }
+  }
+  if ($card && $cd === null) $cd = $pdo->query("SELECT MAX(tx_date) FROM budget_tx WHERE src IN ('card','cardok')")->fetchColumn() ?: null;
   $run = null; try { $run = $pdo->query("SELECT MAX(created_at) FROM audit_log WHERE action = 'budget_import'")->fetchColumn() ?: null; } catch (Throwable $t) {}
   return [$bank, $cd, $run];
+}
+/** רושם את תאריך התנועה האחרון שבקובץ שיובא (רק מעלה). $kind: bank | card. */
+function budget_note_import(string $kind, string $date): void {
+  if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) return;
+  $k = 'budget_last_' . $kind; if ($date > setting_get($k, '')) setting_set($k, $date, 'system');
 }
 /** תת-קבוצה של סכומים (באגורות) ששווה ליעד. מעדיפה פריטים מוקדמים. מחזירה אינדקסים או null. */
 function budget_subset(array $cents, int $target): ?array {
@@ -295,6 +305,8 @@ function budget_commit(array $items, array $pick, string $by): array {
     }
     $pdo->commit();
   } catch (Throwable $t) { $pdo->rollBack(); throw $t; }
+  $mb = ''; $mc = ''; foreach ($items as $x) { $dd = (string)($x['d'] ?? ''); if (!empty($x['grp']) || ($x['src'] ?? '') === 'card') { if ($dd > $mc) $mc = $dd; } elseif ($dd > $mb) $mb = $dd; }
+  budget_note_import('bank', $mb); budget_note_import('card', $mc);
   return [$added, $un, $upd, $rep];
 }
 /** למידה משיוך ידני: כלל חדש לפי שם הספק, והחלתו על תנועות נוספות שעדיין לא משויכות. מחזיר כמה תנועות נוספות שויכו (-1 אם הכלל כבר קיים). */

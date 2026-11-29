@@ -216,6 +216,46 @@ page_head($fam['name']);
     <form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="act" value="card_ok"><label class="chk"><input type="checkbox" name="ok" value="1"<?= $fam['card_ok'] ? ' checked' : '' ?>> האשראי הוסדר<?= $fam['card_ok'] ? ' (' . e(date_out($fam['card_ok'])) . ')' : '' ?></label> <button class="sec">עדכון</button></form></div>
 </div>
 <?php endif; ?>
+<?php if ($u['role'] === 'admin' && nedarim_ready()): $nl = nedarim_links([$id])[$id] ?? []; $nw = nedarim_family_monthly($id); ?>
+<div class="card"><h2>נדרים פלוס</h2>
+  <?php if (isset($_GET['nmsg'])) echo '<p class="' . (str_starts_with((string)$_GET['nmsg'], '✓') ? 'ok' : 'er') . '">' . e(mb_substr((string)$_GET['nmsg'], 0, 300)) . '</p>'; ?>
+  <?php if (!$nl): ?><p class="mu">אין הוראת קבע משויכת לתיק. אפשר למשוך ולשייך הוראות בדף <a href="nedarim.php">נדרים פלוס</a>.</p>
+  <?php else: ?><div class="sc"><table><tr><th>סוג</th><th>הוראה</th><th>סכום בנדרים פלוס</th><th>נדרש לפי שכר לימוד</th><th></th></tr>
+  <?php foreach ($nl as $r): $nd = abs($nw - (float)$r['amount']) > 0.004; ?>
+  <tr><td><?= $r['kind'] === 'bank' ? 'הוראת קבע בנקאית' : 'הוראת קבע באשראי' ?><?= $r['kind'] === 'card' && $r['last4'] !== '' ? ' (' . e($r['last4']) . ')' : '' ?></td><td><?= (int)$r['keva_id'] ?></td><td class="n"><?= e(money($r['amount'])) ?></td><td class="n"><?= e(money($nw)) ?></td>
+  <td><?php if (count($nl) > 1): ?><form method="post" action="nedarim.php" class="inl"><?= csrf_field() ?><input type="hidden" name="act" value="push"><input type="hidden" name="back" value="family"><input type="hidden" name="kind" value="<?= e($r['kind']) ?>"><input type="hidden" name="keva" value="<?= (int)$r['keva_id'] ?>"><input name="amt" inputmode="decimal" value="<?= e(rtrim(rtrim(number_format((float)$r['amount'], 2, '.', ''), '0'), '.')) ?>" size="6" aria-label="סכום חדש"> <button data-confirm="לעדכן בנדרים פלוס את סכום ההוראה הזו? הסכום החדש יחויב בחיוב הבא.">עדכון</button></form>
+  <?php elseif ($nd): ?><form method="post" action="nedarim.php"><?= csrf_field() ?><input type="hidden" name="act" value="push"><input type="hidden" name="back" value="family"><input type="hidden" name="kind" value="<?= e($r['kind']) ?>"><input type="hidden" name="keva" value="<?= (int)$r['keva_id'] ?>"><button data-confirm="לעדכן בנדרים פלוס את סכום ההוראה מ-<?= e(money($r['amount'])) ?> ל-<?= e(money($nw)) ?>? הסכום החדש יחויב בחיוב הבא.">עדכון בנדרים פלוס ל-<?= e(money($nw)) ?></button></form><?php else: ?><span class="ok">מסונכרן ✓</span><?php endif; ?></td></tr>
+  <?php endforeach; ?></table></div>
+  <?php if (count($nl) > 1): $tot = array_sum(array_map(fn($x) => (float)$x['amount'], $nl)); ?><p class="<?= abs($tot - $nw) < 0.005 ? 'ok' : 'er' ?>">סה"כ בנדרים פלוס: <?= e(money($tot)) ?> · נדרש לפי שכר לימוד: <?= e(money($nw)) ?></p><?php endif; ?>
+  <?php endif; ?>
+  <?php $np = nedarim_payers($id); ?>
+  <details class="sec"><summary>הקמת הוראת קבע בנקאית חדשה</summary>
+    <p class="mu">פרטי הבנק נשלחים ישירות לנדרים פלוס ואינם נשמרים במערכת. לאחר ההקמה נדרים פלוס שולחים טופס הרשאה למייל, וצריך לפקס אותו לסניף הבנק (או לסמן שהטופס כבר חתום או שהבנק כבר אישר).</p>
+    <form method="post" action="nedarim.php" enctype="multipart/form-data" class="bar"><?= csrf_field() ?><input type="hidden" name="act" value="newbank"><input type="hidden" name="fid" value="<?= $id ?>">
+      <label>משלם<select name="payer"><?php foreach ($np as $k => $pp) echo '<option value="' . e($k) . '">' . e($pp['label'] . ': ' . $pp['name']) . '</option>'; ?><option value="">אחר (למלא ידנית)</option></select></label>
+      <label>שם (אם שונה)<input name="name" maxlength="50"></label><label>ת"ז (אם שונה)<input name="zeout" inputmode="numeric" maxlength="9"></label>
+      <label>בנק<input name="bank" inputmode="numeric" maxlength="2" size="3" required></label><label>סניף<input name="agency" inputmode="numeric" maxlength="3" size="4" required></label><label>חשבון<input name="account" inputmode="numeric" maxlength="9" required autocomplete="off"></label>
+      <label>יום גבייה<select name="day"><?php foreach (NEDARIM_BANK_DAYS as $dd) echo '<option>' . $dd . '</option>'; ?></select></label>
+      <label>סכום חודשי (₪)<input name="amount" inputmode="decimal" value="<?= e(rtrim(rtrim(number_format($nw, 2, '.', ''), '0'), '.')) ?>" required></label>
+      <label>מספר חיובים (ריק = ללא הגבלה)<input name="tashlumim" inputmode="numeric" maxlength="3" size="4"></label>
+      <label>טופס הרשאה<select name="status"><option value="2">טופס פיזי חתום (יש לנו)</option><option value="3">כבר אושר בבנק</option><option value="1">חתימה דיגיטלית (תמונת חתימה)</option></select></label>
+      <label>תמונת חתימה (לחתימה דיגיטלית, PNG/JPG עד 500KB)<input type="file" name="sign" accept="image/png,image/jpeg"></label>
+      <button data-confirm="להקים הוראת קבע בנקאית בנדרים פלוס לתיק הזה?">הקמה בנדרים פלוס</button>
+    </form></details>
+  <?php if (nedarim_card_ready()): ?>
+  <details class="sec"><summary>הקמת הוראת קבע באשראי חדשה</summary>
+    <p class="mu">לאחר הלחיצה נפתח חלון מאובטח של נדרים פלוס להקלדת פרטי הכרטיס. הפרטים לא עוברים דרך המערכת ולא נשמרים בה.</p>
+    <form method="post" action="nedarim_card.php" class="bar"><?= csrf_field() ?><input type="hidden" name="fid" value="<?= $id ?>">
+      <label>משלם<select name="payer"><?php foreach ($np as $k => $pp) echo '<option value="' . e($k) . '">' . e($pp['label'] . ': ' . $pp['name']) . '</option>'; ?><option value="">אחר (למלא ידנית)</option></select></label>
+      <label>שם (אם שונה)<input name="name" maxlength="50"></label><label>ת"ז (אם שונה)<input name="zeout" inputmode="numeric" maxlength="9"></label>
+      <label>סכום חודשי (₪)<input name="amount" inputmode="decimal" value="<?= e(rtrim(rtrim(number_format($nw, 2, '.', ''), '0'), '.')) ?>" required></label>
+      <label>מספר חיובים (ריק = ללא הגבלה)<input name="months" inputmode="numeric" maxlength="3" size="4"></label>
+      <label>חיוב ראשון<input name="start" value="<?= e(date('d/m/Y', strtotime('+1 day'))) ?>" required></label>
+      <button>המשך לפרטי הכרטיס</button>
+    </form></details>
+  <?php endif; ?>
+</div>
+<?php endif; ?>
 <?php notes_card(array_map(fn($x) => ['id' => $x['id'], 'name' => $x['name']], $studs), 'family.php?id=' . $id); ?>
 <?php sec_open('pay', 'רישום תשלום והיסטוריה', count($pays) . ' תשלומים · שולם ' . money($sum['paid']), '₪'); ?>
   <form method="post" class="bar"><?= csrf_field() ?><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="act" value="add_payment">

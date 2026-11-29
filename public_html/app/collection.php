@@ -72,6 +72,7 @@ $sql = 'SELECT f.id, f.name, f.monthly, f.months, f.method, f.collect_day, f.dis
      . 'FROM families f LEFT JOIN payers p ON p.id = f.payer_id ' . ($w ? 'WHERE ' . implode(' AND ', $w) : '') . ' ORDER BY f.name';
 $st = db()->prepare($sql); $st->execute($a); $fams = $st->fetchAll();
 $data = collection_data(array_map(fn($r) => (int)$r['id'], $fams));
+$nedMis = []; if ($u['role'] === 'admin') foreach (nedarim_links(array_map(fn($r) => (int)$r['id'], $fams)) as $nf => $nls) foreach ($nls as $nr) if (abs((float)($data[$nf]['monthly'] ?? 0) - (float)$nr['amount']) > 0.004) $nedMis[$nf] = true;
 if ($f === 'debt') $fams = array_values(array_filter($fams, fn($r) => $data[(int)$r['id']]['balance'] > 0.004));
 elseif ($f === 'clear') $fams = array_values(array_filter($fams, fn($r) => $data[(int)$r['id']]['balance'] <= 0.004));
 $arr = []; foreach ($fams as $r) $arr[(int)$r['id']] = collection_arrears($data[(int)$r['id']], $r['collect_day']);
@@ -142,7 +143,7 @@ $badge = function (array $x): string {
 <div class="calls">
 <?php foreach ($fams as $r): $d = $data[(int)$r['id']]; $x = $arr[(int)$r['id']]; $ct = $contacts[(int)$r['id']] ?? []; ?>
   <div class="cc<?= $x['late'] > 0.004 ? ($x['behind'] >= 2 ? ' hi' : ' lo') : '' ?>">
-    <div class="ch"><a class="nm" href="family.php?id=<?= (int)$r['id'] ?>"><?= e($r['name']) ?></a><?= $badge($x) ?></div>
+    <div class="ch"><a class="nm" href="family.php?id=<?= (int)$r['id'] ?>"><?= e($r['name']) ?></a><?php if (!empty($nedMis[(int)$r['id']])): ?> <a class="badge" href="family.php?id=<?= (int)$r['id'] ?>" title="הסכום בנדרים פלוס שונה משכר הלימוד החודשי">⚠ נדרים פלוס</a><?php endif; ?><?= $badge($x) ?></div>
     <div class="mu"><?= e((string)$r['names']) ?></div>
     <div class="cn"><span class="mu"><?= $d['balance'] < -0.004 ? 'יתרת זכות' : 'חוב נוכחי' ?></span> <b class="<?= $d['balance'] > 0.004 ? 'er' : 'ok' ?>"><?= e(money(abs($d['balance']))) ?></b><?php if ($r['payer_kind'] !== 'parents') echo ' <span class="pill">' . e(payer_label($r)) . '</span>'; ?></div>
     <div class="mcs"><?= month_cells($d) ?></div>
