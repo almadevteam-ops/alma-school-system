@@ -6,6 +6,7 @@ $err = ''; $msg = ''; $token = ''; $R = null; $rows = []; $hi = 0; $map = []; $m
 function mstaged(string $t): ?string { return preg_match('/^[a-f0-9]{32}$/', $t) ? PRIV . '/storage/moe_' . $t . '.bin' : null; }
 foreach (glob(PRIV . '/storage/moe_*.bin') ?: [] as $f) if (filemtime($f) < time() - 3600) @unlink($f);
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+  bulk_lock_or_fail();   // פעולה מרוכזת אחת בכל רגע
   csrf_check(); $act = (string)($_POST['act'] ?? '');
   if (isset($_POST['arch'])) { // העברה לארכיון ישירות מרשימת "במערכת ולא במשרד" – נשארים באותה רשימה
     $sid = (int)$_POST['arch']; $st = db()->prepare('SELECT name FROM students WHERE id = ? AND archived_at IS NULL'); $st->execute([$sid]); $nm = $st->fetchColumn();

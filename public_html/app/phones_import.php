@@ -36,6 +36,7 @@ function ph_compute(array $rows): array {
   return $out;
 }
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+  bulk_lock_or_fail();   // פעולה מרוכזת אחת בכל רגע
   csrf_check(); $act = (string)($_POST['act'] ?? '');
   if ($act === 'upload') {
     $f = $_FILES['xl'] ?? null;

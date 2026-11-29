@@ -24,6 +24,7 @@ if ($id) {
   $st = db()->prepare('SELECT * FROM students WHERE id = ?'); $st->execute([$id]); $row = $st->fetch();
   if (!$row) fail_page(404, 'התלמידה לא נמצאה.');
 }
+$snapStr = (string)($_POST['_snap'] ?? '');
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   csrf_check();
   $act = (string)($_POST['act'] ?? 'save');
@@ -112,18 +113,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   }
   if (!$err) {
     if ($id) {
-      $changed = [];
-      foreach ($d as $k => $v) if ((string)($row[$k] ?? '') !== (string)$v) $changed[] = $k;
-      $set = implode(',', array_map(fn($k) => "$k = ?", array_keys($d)));
-      db()->prepare("UPDATE students SET $set, updated_at = ? WHERE id = ?")->execute([...array_values($d), now(), $id]);
-      if ($d['status'] !== $oldStatus) {
-        db()->prepare('INSERT INTO student_notes (student_id, body, author_id, author_name, created_at) VALUES (?,?,?,?,?)')->execute([$id, 'שינוי סטטוס: ' . (STATUS[$oldStatus] ?? $oldStatus) . ' ← ' . (STATUS[$d['status']] ?? $d['status']) . "\nסיבה: " . $statusNote, $u['id'], mb_substr((string)($u['name'] ?: $u['username']), 0, 100), now()]);
-        audit('status_change', 'student', (string)$id, $oldStatus . '→' . $d['status']);
+      $pdo = db(); $pdo->beginTransaction(); $cq = $pdo->prepare('SELECT * FROM students WHERE id = ? FOR UPDATE'); $cq->execute([$id]); $cur = $cq->fetch() ?: $row;
+      [$sv, $cf, $th] = snap_merge(snap_read($snapStr), $cur, $d);   // מיזוג: לא דורסים שינויים של אחרות
+      if ($cf) {
+        $pdo->rollBack(); $snapStr = snap_make($cur);
+        $names = implode(', ', array_unique(array_map(fn($k) => $F[$k][0] ?? ($k === 'status' ? 'סטטוס' : $k), $cf)));
+        $err = 'בזמן שעבדת על הכרטיס, ' . last_editor('student', $id) . ' שינתה את: ' . $names . '. השינוי שלה לא נדרס. בדקי את הערכים שבטופס ושמרי שוב אם את רוצה להחליף אותם.';
+        foreach ($cf as $k) $badf[] = $k;
+      } else {
+        foreach ($th as $k) $d[$k] = $cur[$k];   // שדה ששונה ע"י אחרת ולא נגעתי בו: נשאר כפי שהוא
+        $changed = array_keys($sv);
+        if ($sv) $pdo->prepare('UPDATE students SET ' . implode(',', array_map(fn($k) => "$k = ?", array_keys($sv))) . ', updated_at = ? WHERE id = ?')->execute([...array_values($sv), now(), $id]);
+        $pdo->commit();
+        if ($d['status'] !== $oldStatus) {
+          db()->prepare('INSERT INTO student_notes (student_id, body, author_id, author_name, created_at) VALUES (?,?,?,?,?)')->execute([$id, 'שינוי סטטוס: ' . (STATUS[$oldStatus] ?? $oldStatus) . ' ← ' . (STATUS[$d['status']] ?? $d['status']) . "\nסיבה: " . $statusNote, $u['id'], mb_substr((string)($u['name'] ?: $u['username']), 0, 100), now()]);
+          audit('status_change', 'student', (string)$id, $oldStatus . '→' . $d['status']);
+        }
+        if ($d['is_apt'] && !(int)$row['is_apt']) apt_apply($id);
+        if ($d['disc_on'] && ((float)$row['disc_amt'] !== (float)$d['disc_amt'] || !(int)$row['disc_on'])) audit('discount', 'student', (string)$id, $d['disc_amt'] . ' ₪ · ' . $d['disc_status'] . ' · ' . $d['disc_by']);
+        audit('update', 'student', (string)$id, 'שדות: ' . implode(',', $changed));
+        $thn = implode(', ', array_unique(array_map(fn($k) => $F[$k][0] ?? $k, $th)));
+        redirect('student.php?id=' . $id . '&saved=1' . ($th ? '&m=' . rawurlencode('נשמר. שימי לב: ' . $thn . ' שונו בינתיים ע"י מישהי אחרת ונשארו כפי שהם.') : ''));
       }
-      if ($d['is_apt'] && !(int)$row['is_apt']) apt_apply($id);
-      if ($d['disc_on'] && ((float)$row['disc_amt'] !== (float)$d['disc_amt'] || !(int)$row['disc_on'])) audit('discount', 'student', (string)$id, $d['disc_amt'] . ' ₪ · ' . $d['disc_status'] . ' · ' . $d['disc_by']);
-      audit('update', 'student', (string)$id, 'שדות: ' . implode(',', $changed));
-      redirect('student.php?id=' . $id . '&saved=1');
     } else {
       $d['status'] = 'active';
       $cols = implode(',', array_keys($d));
@@ -163,12 +174,13 @@ page_head($row ? $row['name'] : 'תלמידה חדשה');
 ?>
 <?php if ($row && $id): ?><div class="sub"><div class="in"><a href="students.php">‹ חזרה לתלמידות</a><b class="nm"><?= e($row['name']) ?></b><span class="mu">כיתה <?= e(class_label((string)$row['grade'], (string)($row['cls'] ?? ''))) ?></span><span class="gap"></span><span class="pill <?= e($row['status']) ?>"><?= e(STATUS[$row['status']] ?? $row['status']) ?></span></div></div><?php endif; ?>
 <h1><?= $row ? e($row['name']) : 'תלמידה חדשה' ?></h1>
+<?php if ($id) echo presence_box('student', $id); ?>
 <?php if (!empty($row['archived_at'])) echo '<p class="aptn">התלמידה בארכיון (מאז ' . e(date('d/m/Y', strtotime((string)$row['archived_at']))) . '). כל הרשומות שלה נשמרו.' . ($isAdmin ? ' <a href="archive.php">לדף הארכיון</a>' : '') . '</p>'; ?>
 <?php if ($msg) echo '<p class="ok">' . e($msg) . '</p>'; if ($err) echo '<p class="er">' . e($err) . '</p>'; ?>
 <?php if ($row && $id && ($row['marital'] ?? '') === 'divorced' && !has_divorce_doc($id)): ?><p class="er alertbar">⚠ הורים גרושים: חסר מסמך חתום על ידי שני ההורים. <a href="?id=<?= (int)$id ?>&open=docs#s-docs">להעלאת המסמך</a></p><?php endif; ?>
 <?php sec_open('details', 'פרטי תלמידה', ($row['grade'] ?? '') !== '' ? 'כיתה ' . class_label((string)$row['grade'], (string)($row['cls'] ?? '')) : '', '☺', ['details']); ?>
 <form method="post" class="dirty" autocomplete="off" novalidate enctype="multipart/form-data">
-  <?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$id ?>">
+  <?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$id ?>"><?php if ($id): ?><input type="hidden" name="_snap" value="<?= e($snapStr !== '' ? $snapStr : snap_make($row)) ?>"><?php endif; ?>
   <div class="fg">
   <?php foreach ($F as $k => [$lbl, $max, $sens]):
     if ($sens && !can_see_idnum()) continue;

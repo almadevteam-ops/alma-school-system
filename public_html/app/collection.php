@@ -72,7 +72,7 @@ $sql = 'SELECT f.id, f.name, f.monthly, f.months, f.method, f.collect_day, f.dis
      . 'FROM families f LEFT JOIN payers p ON p.id = f.payer_id ' . ($w ? 'WHERE ' . implode(' AND ', $w) : '') . ' ORDER BY f.name';
 $st = db()->prepare($sql); $st->execute($a); $fams = $st->fetchAll();
 $data = collection_data(array_map(fn($r) => (int)$r['id'], $fams));
-$nedMis = []; if ($u['role'] === 'admin') foreach (nedarim_links(array_map(fn($r) => (int)$r['id'], $fams)) as $nf => $nls) foreach ($nls as $nr) if (abs((float)($data[$nf]['monthly'] ?? 0) - (float)$nr['amount']) > 0.004) $nedMis[$nf] = true;
+$nedMis = []; if (in_array($u['role'], ['admin', 'secretary'], true)) foreach (nedarim_links(array_map(fn($r) => (int)$r['id'], $fams)) as $nf => $nls) foreach ($nls as $nr) if (abs((float)($data[$nf]['monthly'] ?? 0) - (float)$nr['amount']) > 0.004) $nedMis[$nf] = true;
 if ($f === 'debt') $fams = array_values(array_filter($fams, fn($r) => $data[(int)$r['id']]['balance'] > 0.004));
 elseif ($f === 'clear') $fams = array_values(array_filter($fams, fn($r) => $data[(int)$r['id']]['balance'] <= 0.004));
 $arr = []; foreach ($fams as $r) $arr[(int)$r['id']] = collection_arrears($data[(int)$r['id']], $r['collect_day']);

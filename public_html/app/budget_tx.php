@@ -131,6 +131,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $_SESSION['bpdf'] = $items; unset($_SESSION['bpdf_kind']); audit('budget_pdf_preview', 'budget', '', count($items) . ' שורות'); redirect('budget_tx.php?pdf=1#pdfprev');
   } elseif ($act === 'pdf_cancel') { unset($_SESSION['bpdf'], $_SESSION['bpdf_kind']); $flash('הייבוא בוטל. לא נשמר דבר.');
   } elseif ($act === 'pdf_apply') {
+    bulk_lock_or_fail('budget');
     $items = $_SESSION['bpdf'] ?? null; if (!is_array($items)) $flash('פג תוקף התצוגה המקדימה. העלי את הקובץ שוב.', false);
     [$ad, $un, $ud, $rp] = budget_commit($items, array_map('intval', (array)($_POST['pick'] ?? [])), $by); unset($_SESSION['bpdf'], $_SESSION['bpdf_kind']);
     audit('budget_import', 'budget', '', "PDF/אשראי: יובאו $ad, עודכנו $ud שורות העברה באינטרנט, דביטים שפורטו $rp, ללא שיוך $un");
@@ -144,6 +145,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!$fls && !$rowsJ) $flash('בחרי קובץ לייבוא.', false);
     if (count($fls) > 20) $flash('אפשר לייבא עד 20 קבצים בכל פעם.', false);
     if (count($rowsJ) > BUDGET_MAX_IMPORT) $flash('יותר מדי שורות ב-PDF (מקסימום ' . BUDGET_MAX_IMPORT . ').', false);
+    bulk_lock_or_fail('budget');   // ייבוא תנועות אחד בכל רגע
     $ad = $du = $bd = 0; $nf = 0; $errs = []; $cards = []; $cardOnly = !empty($_POST['card_only']);
     foreach ($fls as $fl) {
       $nm = (string)$fl['name'];

@@ -15,6 +15,7 @@ function ro_stats(): array {
   ];
 }
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+  bulk_lock_or_fail();   // פעולה מרוכזת אחת בכל רגע
   csrf_check();
   if (trim((string)($_POST['confirm'] ?? '')) !== RO_CONFIRM) $err = 'כדי לבצע, יש להקליד בדיוק: ' . RO_CONFIRM;
   else {

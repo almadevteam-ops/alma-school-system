@@ -7,6 +7,7 @@ function ostaged(string $t): ?string { return preg_match('/^[a-f0-9]{32}$/', $t)
 foreach (glob(PRIV . '/storage/olds_*.bin') ?: [] as $f) if (filemtime($f) < time() - 3600) @unlink($f);
 function ochosen(): array { $o = []; foreach (['students', 'pay', 'charges', 'gad', 'logs', 'sett', 'updfam'] as $k) $o[$k] = !empty($_POST['o'][$k]) ? 1 : 0; return $o; }
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+  bulk_lock_or_fail();   // פעולה מרוכזת אחת בכל רגע
   csrf_check(); $act = (string)($_POST['act'] ?? '');
   if ($act === 'upload') {
     $f = $_FILES['old'] ?? null;

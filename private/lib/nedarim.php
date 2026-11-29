@@ -39,6 +39,9 @@ function nedarim_time(string $s): ?string {
   if (preg_match('~(\d{1,2})/(\d{1,2})/(\d{4})(?:\s+(\d{1,2}):(\d{2}))?~', $s, $m)) return sprintf('%04d-%02d-%02d %02d:%02d:00', $m[3], $m[2], $m[1], $m[4] ?? 0, $m[5] ?? 0);
   $t = strtotime($s); return $t ? date('Y-m-d H:i:s', $t) : null;
 }
+/** כמה שניות עברו מאז ערך הזמן ששמור בהגדרה (לחסימת משיכות חוזרות: נדרים פלוס מגבילים ל-20 בשעה). */
+function nedarim_ago(string $setting): int { $v = setting_get($setting, ''); return $v === '' ? 99999 : max(0, time() - (int)strtotime($v)); }
+const NEDARIM_PULL_GAP = 120;
 /** משיכת היסטוריית עסקאות רק מתאריך זה והלאה (תחילת שנת הלימודים). */
 const NEDARIM_FROM = '2026-09-01';
 /** משיכת עסקאות חדשות (עד $pages עמודים של 500). מחזיר [חדשות, סה"כ שנקראו, הודעה]. */
@@ -109,6 +112,19 @@ function nedarim_push_amount(string $kind, int $kevaId, float $amount, string $b
   $log = fn(bool $ok, string $m) => $pdo->prepare('INSERT INTO nedarim_push_log (kind,keva_id,family_id,old_amount,new_amount,ok,message,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?)')->execute([$kind, $kevaId, $row['family_id'] ?? null, $row['amount'] ?? null, $amount, $ok ? 1 : 0, mb_substr($m, 0, 250), mb_substr($by, 0, 100), now()]);
   if (!$row) return [false, 'ההוראה לא נמצאה אצלנו. יש למשוך הוראות קבע מחדש.'];
   if ($amount <= 0 || $amount > 20000) { $log(false, 'סכום לא סביר'); return [false, 'הסכום לא סביר.']; }
+  if (!bulk_lock('ned_' . $kind . $kevaId)) return [false, 'עדכון להוראה הזו מתבצע כרגע אצל מישהי אחרת. נסי שוב בעוד רגע.'];
+  // לפני שליחה: קוראים את הסכום העדכני בנדרים פלוס. אם מישהי שינתה אותו בינתיים (גם בממשק שלהם), לא דורסים בעיוורון.
+  [$pok, $pj] = $kind === 'card' ? nedarim_call('GetKevaId', ['KevaId' => (string)$kevaId]) : nedarim_call('GetMasavId', ['MasavId' => (string)$kevaId], 'Masav3', true);
+  $pk = $kind === 'card' ? 'KevaAmount' : 'Amount';
+  if ($pok && is_array($pj) && isset($pj[$pk])) {
+    $liveAmt = (float)preg_replace('/[^\d.]/', '', (string)$pj[$pk]);
+    if (abs($liveAmt - (float)$row['amount']) > 0.004) {
+      $pdo->prepare('UPDATE nedarim_keva SET amount = ? WHERE kind = ? AND keva_id = ?')->execute([$liveAmt, $kind, $kevaId]);
+      $log(false, "הסכום בנדרים השתנה בינתיים: $liveAmt במקום " . $row['amount']);
+      return [false, 'הסכום בנדרים פלוס השתנה בינתיים: עכשיו ' . money($liveAmt) . ' ולא ' . money($row['amount']) . ' כפי שהוצג. הנתון עודכן אצלנו. נא לבדוק ולנסות שוב אם צריך.'];
+    }
+    if (abs($liveAmt - $amount) <= 0.004) { $log(true, 'כבר מעודכן'); return [true, 'הסכום כבר מעודכן בנדרים פלוס.']; }
+  }
   $amt = number_format($amount, 2, '.', ''); $aj = (string)round(microtime(true) * 1000);
   if ($kind === 'card') { [$ok, $j, $m] = nedarim_call('UpdateKevaNew', ['KevaId' => (string)$kevaId, 'Amount' => $amt, 'AjaxId' => $aj]); $vr = $ok ? nedarim_call('GetKevaId', ['KevaId' => (string)$kevaId]) : null; $key = 'KevaAmount'; }
   else { [$ok, $j, $m] = nedarim_call('EditMasavKeva', ['MasavId' => (string)$kevaId, 'Amount' => $amt, 'AjaxId' => $aj], 'Masav3'); $vr = $ok ? nedarim_call('GetMasavId', ['MasavId' => (string)$kevaId], 'Masav3', true) : null; $key = 'Amount'; }

@@ -25,7 +25,7 @@ page_head('תזכורות');
   <div class="rem<?= $r['last_err'] !== '' ? ' rx' : '' ?>">
     <div class="rt"><span class="rb" aria-hidden="true">!!</span><a href="family.php?id=<?= (int)$r['family_id'] ?>&amp;open=rem"><b>משפחת <?= e($r['fname']) ?></b></a><span><?= e($r['title']) ?></span><span class="rw"><?= e(rem_when($r)) ?></span></div>
     <?php if ($r['body'] !== ''): ?><p class="rbd"><?= nl2br(e($r['body'])) ?></p><?php endif; ?>
-    <div class="rm"><span>הבאה: <b><?= e(date_out($r['next_at'])) ?></b><?= $late ? ' (באיחור)' : ($r['next_at'] === $today ? ' (היום)' : '') ?></span><span>נוצרה ע"י <?= e((string)$r['who']) ?><?= (int)$r['user_id'] === (int)$u['id'] ? ' (את)' : '' ?></span>
+    <div class="rm"><span>הבאה: <b><?= e(date_out($r['next_at'])) ?></b><?= $late ? ' (באיחור)' : ($r['next_at'] === $today ? ' (היום)' : '') ?></span><span><?= rem_has_rcpt() && trim((string)($r['rcpt'] ?? '')) !== '' ? 'נשלחת אל: ' . e(rem_rcpt_names($r)) . ' · ' : '' ?>נוצרה ע"י <?= e((string)$r['who']) ?><?= (int)$r['user_id'] === (int)$u['id'] ? ' (את)' : '' ?></span>
       <?php if ($r['last_err'] !== ''): ?><span class="er">⚠ לא נשלחה: <?= e($r['last_err']) ?></span><?php endif; ?></div>
     <form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="rid" value="<?= (int)$r['id'] ?>">
       <button name="act" value="rem_snooze" class="sec">דחייה בשבוע</button> <button name="act" value="rem_off" class="dg" data-confirm="לבטל את התזכורת?">ביטול</button></form>

@@ -24,6 +24,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['act'] ?? '') === 'create')
 $fam = $id ? load_family($id) : null;
 if (!$fam) fail_page(404, 'תיק הגבייה לא נמצא.');
 
+$famSnap = (string)($_POST['_snap'] ?? '');
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   csrf_check();
   $act = (string)($_POST['act'] ?? '');
@@ -41,10 +42,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     elseif ($method !== '' && !isset(PAY_METHODS[$method])) $err = 'צורת תשלום לא תקינה.';
     else {
       if ($payer) { $c = $pdo->prepare('SELECT 1 FROM payers WHERE id = ?'); $c->execute([$payer]); if (!$c->fetchColumn()) { $payer = 0; $kind = 'parents'; } }
-      $pdo->prepare('UPDATE families SET name=?, monthly=?, months=?, method=?, collect_day=?, payer_id=?, payer_kind=?, discount_note=?, notes=?, updated_at=? WHERE id=?')
-        ->execute([$name, $monthly, $months, $method, $day === '' ? null : (int)$day, $payer ?: null, $kind, mb_substr(trim((string)($_POST['discount_note'] ?? '')), 0, 255), $fam['notes'], now(), $id]);
-      audit('family_update', 'family', (string)$id, "תעריף $monthly × $months");
-      redirect('family.php?id=' . $id . '&open=set&m=' . rawurlencode('נשמר.'));
+      $new = ['name' => $name, 'monthly' => $monthly, 'months' => $months, 'method' => $method, 'collect_day' => $day === '' ? null : (int)$day, 'payer_id' => $payer ?: null, 'payer_kind' => $kind, 'discount_note' => mb_substr(trim((string)($_POST['discount_note'] ?? '')), 0, 255)];
+      $cq = $pdo->prepare('SELECT * FROM families WHERE id = ? FOR UPDATE'); $pdo->beginTransaction(); $cq->execute([$id]); $cur = $cq->fetch() ?: $fam;
+      [$sv, $cf, $th] = snap_merge(snap_read((string)($_POST['_snap'] ?? '')), $cur, $new);
+      $lbl = ['name' => 'שם', 'monthly' => 'תעריף חודשי', 'months' => 'מספר חודשים', 'method' => 'צורת תשלום', 'collect_day' => 'יום גבייה', 'payer_id' => 'מי משלם', 'payer_kind' => 'מי משלם', 'discount_note' => 'הערת הנחה'];
+      $names = fn(array $ks) => implode(', ', array_unique(array_map(fn($k) => $lbl[$k] ?? $k, $ks)));
+      if ($cf) {
+        $pdo->rollBack(); $fam = array_merge($fam, $new); $famSnap = snap_make($cur);
+        $err = 'בזמן שעבדת על התיק, ' . last_editor('family', $id) . ' שינתה את: ' . $names($cf) . '. השינוי שלה לא נדרס. בדקי את הערכים שמופיעים בטופס ושמרי שוב אם את רוצה להחליף אותם.';
+      } else {
+        if ($sv) { $pdo->prepare('UPDATE families SET ' . implode(', ', array_map(fn($k) => "$k = ?", array_keys($sv))) . ', updated_at = ? WHERE id = ?')->execute([...array_values($sv), now(), $id]); }
+        $pdo->commit();
+        audit('family_update', 'family', (string)$id, 'שדות: ' . ($sv ? implode(',', array_keys($sv)) : 'ללא שינוי') . ' · תעריף ' . $monthly . ' × ' . $months);
+        redirect('family.php?id=' . $id . '&open=set&m=' . rawurlencode('נשמר.' . ($th ? ' שימי לב: ' . $names($th) . ' שונו בינתיים ע"י מישהי אחרת ונשארו כפי שהם.' : '')));
+      }
     }
   } elseif ($act === 'add_charge') {
     $amt = money_in((string)($_POST['amount'] ?? '')); $kind = (string)($_POST['kind'] ?? 'other'); $label = mb_substr(trim((string)($_POST['label'] ?? '')), 0, 100);
@@ -77,6 +88,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $c = $pdo->prepare('SELECT id FROM charges WHERE id = ? AND family_id = ? AND voided_at IS NULL'); $c->execute([$chargeId, $id]);
         if (!$c->fetchColumn()) { $err = 'החיוב לא נמצא.'; }
         $fm = 0;
+      }
+      if (!$err) {
+        bulk_lock('pay' . $id);   // שתי רושמות באותו תיק באותו רגע: אחת מחכה לשנייה בבדיקת הכפילות
+        if (!once_take('payment')) redirect('family.php?id=' . $id . '&open=pay&m=' . rawurlencode('הטופס כבר נשלח, לא נרשם תשלום נוסף.'));
+        $dq = $pdo->prepare('SELECT p.created_at, COALESCE(u.username, \'\') un FROM payments p LEFT JOIN users u ON u.id = p.created_by WHERE p.family_id = ? AND p.amount = ? AND p.paid_on = ? AND p.method = ? AND p.ref = ? AND p.voided_at IS NULL AND COALESCE(p.charge_id, 0) = ? LIMIT 1');
+        $dq->execute([$id, $amt, $date, $method, $ref, (int)$chargeId]); $dp = $dq->fetch();
+        if ($dp) $err = 'תשלום זהה (סכום, תאריך, אמצעי ואסמכתא) כבר נרשם' . ($dp['un'] !== '' ? ' ע"י ' . $dp['un'] : '') . ' ב-' . date('H:i d/m', strtotime($dp['created_at'])) . '. אם זה באמת תשלום נוסף, הוסיפי אסמכתא שונה.';
       }
       if (!$err) {
         $pdo->prepare('INSERT INTO payments (family_id, charge_id, for_month, amount, paid_on, method, ref, note, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
@@ -132,8 +150,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($act === 'rem_add') {
       $kind = ($_POST['kind'] ?? '') === 'monthly' ? 'monthly' : 'once';
       $title = mb_substr(trim((string)($_POST['title'] ?? '')), 0, 150); $body = mb_substr(trim((string)($_POST['body'] ?? '')), 0, 3000);
+      $remUsers = rem_users(); $rc = array_values(array_filter(array_map('intval', (array)($_POST['rcpt'] ?? [])), fn($x) => isset($remUsers[$x])));
+      if (!rem_has_rcpt() || !isset($_POST['rcpt_form'])) $rc = [(int)$u['id']];   // טופס ישן או לפני העדכון: היוצרת בלבד, כמו קודם
+      $rcBad = array_filter($rc, fn($x) => $remUsers[$x][1] === '');
       $dom = (int)($_POST['dom'] ?? 0); $date = date_in((string)($_POST['date'] ?? '')); $until = trim((string)($_POST['until'] ?? '')) === '' ? null : date_in((string)$_POST['until']);
       if ($title === '') $err = 'נא למלא כותרת.';
+      elseif (!$rc) $err = 'נא לבחור למי לשלוח את התזכורת.';
+      elseif ($rcBad) $err = 'למשתמשים שנבחרו אין כתובת מייל: ' . implode(', ', array_map(fn($x) => $remUsers[$x][0], $rcBad)) . '. אפשר להגדיר מייל ב"אבטחה", או לבחור אחרים.';
       elseif ($kind === 'once' && ($date === null || $date < date('Y-m-d'))) $err = 'נא לבחור תאריך להיום או לעתיד.';
       elseif ($kind === 'monthly' && ($dom < 1 || $dom > 31)) $err = 'נא לבחור יום בחודש (1–31).';
       elseif ($kind === 'monthly' && trim((string)($_POST['until'] ?? '')) !== '' && $until === null) $err = 'תאריך הסיום לא תקין.';
@@ -141,17 +164,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $nx = $kind === 'once' ? $date : rem_next_dom($dom, date('Y-m-d'));
         if ($kind === 'monthly' && $until !== null && $nx > $until) { $err = 'תאריך הסיום מוקדם מהתזכורת הראשונה.'; }
         else {
-          $pdo->prepare('INSERT INTO reminders (family_id, user_id, kind, day_of_month, next_at, until_at, title, body, created_at) VALUES (?,?,?,?,?,?,?,?,?)')
-              ->execute([$id, $u['id'], $kind, $kind === 'monthly' ? $dom : null, $nx, $kind === 'monthly' ? $until : null, $title, $body, now()]);
+          $pdo->prepare('INSERT INTO reminders (family_id, user_id, kind, day_of_month, next_at, until_at, title, body, created_at' . (rem_has_rcpt() ? ', rcpt' : '') . ') VALUES (?,?,?,?,?,?,?,?,?' . (rem_has_rcpt() ? ',?' : '') . ')')
+              ->execute(array_merge([$id, $u['id'], $kind, $kind === 'monthly' ? $dom : null, $nx, $kind === 'monthly' ? $until : null, $title, $body, now()], rem_has_rcpt() ? [implode(',', $rc)] : []));
           audit('reminder_add', 'family', (string)$id, $title . ' · ' . ($kind === 'monthly' ? "כל חודש ב-$dom" : $date));
-          redirect('family.php?id=' . $id . '&open=rem&m=' . rawurlencode('התזכורת נוצרה. היא תישלח אל ' . (rem_email((int)$u['id']) ?: 'המייל שלך') . ' ב-' . date_out($nx) . '.'));
+          redirect('family.php?id=' . $id . '&open=rem&m=' . rawurlencode('התזכורת נוצרה. היא תישלח אל ' . implode(', ', array_map(fn($x) => $remUsers[$x][0], $rc)) . ' ב-' . date_out($nx) . '.'));
         }
       }
     } else {
       $rid = (int)($_POST['rid'] ?? 0); $q = $pdo->prepare('SELECT * FROM reminders WHERE id = ? AND family_id = ?'); $q->execute([$rid, $id]); $rr = $q->fetch();
       if (!$rr) $err = 'התזכורת לא נמצאה.';
       elseif ($act === 'rem_off') { $pdo->prepare("UPDATE reminders SET status = 'off', next_at = NULL WHERE id = ?")->execute([$rid]); audit('reminder_off', 'family', (string)$id, (string)$rr['title']); redirect('family.php?id=' . $id . '&open=rem&m=' . rawurlencode('התזכורת בוטלה.')); }
-      else { [$ok, $info] = rem_send($rr); redirect('family.php?id=' . $id . '&open=rem&' . ($ok ? 'm=' . rawurlencode('נשלח מייל בדיקה אל ' . $info . '.') : 'e=' . rawurlencode('השליחה נכשלה: ' . $info))); }
+      else { [$ok, $info] = rem_send($rr, [(int)$u['id']]); redirect('family.php?id=' . $id . '&open=rem&' . ($ok ? 'm=' . rawurlencode('נשלח מייל בדיקה אל ' . $info . '.') : 'e=' . rawurlencode('השליחה נכשלה: ' . $info))); }
     }
   } elseif ($act === 'add_student') {
     $sid = (int)($_POST['student_id'] ?? 0);
@@ -189,6 +212,7 @@ page_head($fam['name']);
 ?>
 <div class="sub"><div class="in"><a href="collection.php">‹ חזרה לגבייה</a><b class="nm"><?= e($fam['name']) ?></b><span class="mu">תיק גבייה</span><span class="gap"></span><span class="mu"><?= $sum['balance'] < -0.004 ? 'זכות' : 'חוב' ?></span><b class="bal <?= $sum['balance'] > 0.004 ? 'er' : 'ok' ?>"><?= e(money(abs($sum['balance']))) ?></b><a class="btn" href="family.php?id=<?= $id ?>&amp;open=pay#s-pay">רישום תשלום</a></div></div>
 <?php if ($msg) echo '<p class="ok">' . e($msg) . '</p>'; if ($err) echo '<p class="er">' . e($err) . '</p>'; ?>
+<?= presence_box('family', $id) ?>
 <div class="hero">
   <div class="stats">
     <div><span class="mu">שכר לימוד לשנה</span><b><?= e(money($sum['tuition'])) ?></b></div>
@@ -216,19 +240,20 @@ page_head($fam['name']);
     <form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="act" value="card_ok"><label class="chk"><input type="checkbox" name="ok" value="1"<?= $fam['card_ok'] ? ' checked' : '' ?>> האשראי הוסדר<?= $fam['card_ok'] ? ' (' . e(date_out($fam['card_ok'])) . ')' : '' ?></label> <button class="sec">עדכון</button></form></div>
 </div>
 <?php endif; ?>
-<?php if ($u['role'] === 'admin' && nedarim_ready()): $nl = nedarim_links([$id])[$id] ?? []; $nw = nedarim_family_monthly($id); ?>
+<?php if (in_array($u['role'], ['admin', 'secretary'], true) && nedarim_ready()): $nl = nedarim_links([$id])[$id] ?? []; $nw = nedarim_family_monthly($id); ?>
 <div class="card"><h2>נדרים פלוס</h2>
   <?php if (isset($_GET['nmsg'])) echo '<p class="' . (str_starts_with((string)$_GET['nmsg'], '✓') ? 'ok' : 'er') . '">' . e(mb_substr((string)$_GET['nmsg'], 0, 300)) . '</p>'; ?>
-  <?php if (!$nl): ?><p class="mu">אין הוראת קבע משויכת לתיק. אפשר למשוך ולשייך הוראות בדף <a href="nedarim.php">נדרים פלוס</a>.</p>
+  <?php if (!$nl): ?><p class="mu">אין הוראת קבע משויכת לתיק. אפשר למשוך ולשייך הוראות בדף <a href="nedarim_orders.php">נדרים פלוס (גבייה)</a>.</p>
   <?php else: ?><div class="sc"><table><tr><th>סוג</th><th>הוראה</th><th>סכום בנדרים פלוס</th><th>נדרש לפי שכר לימוד</th><th></th></tr>
   <?php foreach ($nl as $r): $nd = abs($nw - (float)$r['amount']) > 0.004; ?>
   <tr><td><?= $r['kind'] === 'bank' ? 'הוראת קבע בנקאית' : 'הוראת קבע באשראי' ?><?= $r['kind'] === 'card' && $r['last4'] !== '' ? ' (' . e($r['last4']) . ')' : '' ?></td><td><?= (int)$r['keva_id'] ?></td><td class="n"><?= e(money($r['amount'])) ?></td><td class="n"><?= e(money($nw)) ?></td>
-  <td><?php if (count($nl) > 1): ?><form method="post" action="nedarim.php" class="inl"><?= csrf_field() ?><input type="hidden" name="act" value="push"><input type="hidden" name="back" value="family"><input type="hidden" name="kind" value="<?= e($r['kind']) ?>"><input type="hidden" name="keva" value="<?= (int)$r['keva_id'] ?>"><input name="amt" inputmode="decimal" value="<?= e(rtrim(rtrim(number_format((float)$r['amount'], 2, '.', ''), '0'), '.')) ?>" size="6" aria-label="סכום חדש"> <button data-confirm="לעדכן בנדרים פלוס את סכום ההוראה הזו? הסכום החדש יחויב בחיוב הבא.">עדכון</button></form>
-  <?php elseif ($nd): ?><form method="post" action="nedarim.php"><?= csrf_field() ?><input type="hidden" name="act" value="push"><input type="hidden" name="back" value="family"><input type="hidden" name="kind" value="<?= e($r['kind']) ?>"><input type="hidden" name="keva" value="<?= (int)$r['keva_id'] ?>"><button data-confirm="לעדכן בנדרים פלוס את סכום ההוראה מ-<?= e(money($r['amount'])) ?> ל-<?= e(money($nw)) ?>? הסכום החדש יחויב בחיוב הבא.">עדכון בנדרים פלוס ל-<?= e(money($nw)) ?></button></form><?php else: ?><span class="ok">מסונכרן ✓</span><?php endif; ?></td></tr>
+  <td><?php if (count($nl) > 1): ?><form method="post" action="nedarim_orders.php" class="inl"><?= csrf_field() ?><input type="hidden" name="act" value="push"><input type="hidden" name="back" value="family"><input type="hidden" name="kind" value="<?= e($r['kind']) ?>"><input type="hidden" name="keva" value="<?= (int)$r['keva_id'] ?>"><input name="amt" inputmode="decimal" value="<?= e(rtrim(rtrim(number_format((float)$r['amount'], 2, '.', ''), '0'), '.')) ?>" size="6" aria-label="סכום חדש"> <button data-confirm="לעדכן בנדרים פלוס את סכום ההוראה הזו? הסכום החדש יחויב בחיוב הבא.">עדכון</button></form>
+  <?php elseif ($nd): ?><form method="post" action="nedarim_orders.php"><?= csrf_field() ?><input type="hidden" name="act" value="push"><input type="hidden" name="back" value="family"><input type="hidden" name="kind" value="<?= e($r['kind']) ?>"><input type="hidden" name="keva" value="<?= (int)$r['keva_id'] ?>"><button data-confirm="לעדכן בנדרים פלוס את סכום ההוראה מ-<?= e(money($r['amount'])) ?> ל-<?= e(money($nw)) ?>? הסכום החדש יחויב בחיוב הבא.">עדכון בנדרים פלוס ל-<?= e(money($nw)) ?></button></form><?php else: ?><span class="ok">מסונכרן ✓</span><?php endif; ?></td></tr>
   <?php endforeach; ?></table></div>
   <?php if (count($nl) > 1): $tot = array_sum(array_map(fn($x) => (float)$x['amount'], $nl)); ?><p class="<?= abs($tot - $nw) < 0.005 ? 'ok' : 'er' ?>">סה"כ בנדרים פלוס: <?= e(money($tot)) ?> · נדרש לפי שכר לימוד: <?= e(money($nw)) ?></p><?php endif; ?>
   <?php endif; ?>
   <?php $np = nedarim_payers($id); ?>
+  <?php if ($u['role'] === 'admin'): ?>
   <details class="sec"><summary>הקמת הוראת קבע בנקאית חדשה</summary>
     <p class="mu">פרטי הבנק נשלחים ישירות לנדרים פלוס ואינם נשמרים במערכת. לאחר ההקמה נדרים פלוס שולחים טופס הרשאה למייל, וצריך לפקס אותו לסניף הבנק (או לסמן שהטופס כבר חתום או שהבנק כבר אישר).</p>
     <form method="post" action="nedarim.php" enctype="multipart/form-data" class="bar"><?= csrf_field() ?><input type="hidden" name="act" value="newbank"><input type="hidden" name="fid" value="<?= $id ?>">
@@ -254,11 +279,12 @@ page_head($fam['name']);
       <button>המשך לפרטי הכרטיס</button>
     </form></details>
   <?php endif; ?>
+  <?php endif; ?>
 </div>
 <?php endif; ?>
 <?php notes_card(array_map(fn($x) => ['id' => $x['id'], 'name' => $x['name']], $studs), 'family.php?id=' . $id); ?>
 <?php sec_open('pay', 'רישום תשלום והיסטוריה', count($pays) . ' תשלומים · שולם ' . money($sum['paid']), '₪'); ?>
-  <form method="post" class="bar"><?= csrf_field() ?><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="act" value="add_payment">
+  <form method="post" class="bar"><?= csrf_field() ?><?= once_field('payment') ?><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="act" value="add_payment">
     <label>סכום (₪)<input name="amount" inputmode="decimal" required></label>
     <label>תאריך<input name="paid_on" value="<?= e(date('d/m/Y')) ?>" required></label>
     <label>אמצעי<select name="method"><?php foreach (PAY_METHODS as $k => $v) if ($k !== 'payer') echo '<option value="' . $k . '"' . ($fam['method'] === $k ? ' selected' : '') . '>' . e($v) . '</option>'; ?></select></label>
@@ -287,7 +313,7 @@ sec_open('rem', 'תזכורות', $remAct ? $remAct . ' פעילות' : 'להז�
     <div class="rt"><span class="rb" aria-hidden="true">!!</span><b><?= e($r['title']) ?></b><span class="rw"><?= e(rem_when($r)) ?></span></div>
     <?php if ($r['body'] !== ''): ?><p class="rbd"><?= nl2br(e($r['body'])) ?></p><?php endif; ?>
     <div class="rm"><?php if ($act): ?><span>הבאה: <b><?= e(date_out($r['next_at'])) ?></b></span><?php else: ?><span><?= $r['status'] === 'off' ? 'בוטלה' : 'נשלחה' ?></span><?php endif; ?>
-      <span>נוצרה ע"י <?= e((string)$r['who']) ?></span><?php if ($r['sent_count']): ?><span>נשלחה <?= (int)$r['sent_count'] ?> פעמים<?= $r['last_sent_at'] ? ' · לאחרונה ' . e(date_out($r['last_sent_at'])) : '' ?></span><?php endif; ?>
+      <span>נוצרה ע"י <?= e((string)$r['who']) ?></span><?php if (rem_has_rcpt() && trim((string)($r['rcpt'] ?? '')) !== ''): ?><span>נשלחת אל: <?= e(rem_rcpt_names($r)) ?></span><?php endif; ?><?php if ($r['sent_count']): ?><span>נשלחה <?= (int)$r['sent_count'] ?> פעמים<?= $r['last_sent_at'] ? ' · לאחרונה ' . e(date_out($r['last_sent_at'])) : '' ?></span><?php endif; ?>
       <?php if ($r['last_err'] !== ''): ?><span class="er">⚠ לא נשלחה: <?= e($r['last_err']) ?></span><?php endif; ?></div>
     <?php if ($act): ?><form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="rid" value="<?= (int)$r['id'] ?>">
       <button name="act" value="rem_now" class="sec">שלחי לי בדיקה</button> <button name="act" value="rem_off" class="dg" data-confirm="לבטל את התזכורת?">ביטול</button></form><?php endif; ?>
@@ -301,13 +327,20 @@ sec_open('rem', 'תזכורות', $remAct ? $remAct . ' פעילות' : 'להז�
     <label class="opt"><input type="radio" name="kind" value="once" checked> <span>פעם אחת בתאריך</span> <input type="date" name="date" value="<?= e(date('Y-m-d', strtotime('+7 days'))) ?>" min="<?= e(date('Y-m-d')) ?>"></label>
     <label class="opt"><input type="radio" name="kind" value="monthly"> <span>כל חודש ביום</span> <input type="number" name="dom" min="1" max="31" value="5" class="n3"> <span>עד תאריך (לא חובה)</span> <input type="date" name="until"></label>
   </fieldset>
-  <?php if ($remMail): ?><p class="mu">התזכורת תישלח למייל שלך: <bdi dir="ltr"><?= e($remMail) ?></bdi>. הכותרת תקבל סימני קריאה אדומים ❗❗ כדי שתבלוט בתיבת הדואר.</p>
+  <?php if (rem_has_rcpt()): $ru = rem_users(); ?>
+  <fieldset class="rk"><legend>למי לשלוח?</legend><input type="hidden" name="rcpt_form" value="1">
+    <?php foreach ($ru as $uid => [$un, $um]): $self = $uid === (int)$u['id']; ?>
+    <label class="opt"><input type="checkbox" name="rcpt[]" value="<?= $uid ?>"<?= $self && $um !== '' ? ' checked' : '' ?><?= $um === '' ? ' disabled' : '' ?>> <span><?= e($un) ?><?= $self ? ' (אני)' : '' ?></span> <?= $um !== '' ? '<bdi dir="ltr" class="mu">' . e($um) . '</bdi>' : '<span class="mu">אין כתובת מייל (אפשר להגדיר ב<a href="security.php">אבטחה</a>)</span>' ?></label>
+    <?php endforeach; ?>
+    <p class="mu">אפשר לבחור אחת או יותר: אותי, אחרות מהצוות, או שילוב. הכותרת תקבל סימני קריאה אדומים ❗❗ כדי שתבלוט בתיבת הדואר.</p>
+  </fieldset>
+  <?php elseif ($remMail): ?><p class="mu">התזכורת תישלח למייל שלך: <bdi dir="ltr"><?= e($remMail) ?></bdi>. הכותרת תקבל סימני קריאה אדומים ❗❗ כדי שתבלוט בתיבת הדואר.</p>
   <?php else: ?><p class="aptn">אין כתובת מייל בחשבון שלך, ולכן התזכורת לא תישלח. אפשר להגדיר אותה ב<a href="security.php">אבטחה</a>.</p><?php endif; ?>
   <button>יצירת תזכורת</button>
 </form>
 <?php endif; sec_close(); ?>
 <?php sec_open('set', 'הגדרות גבייה', money($fam['monthly']) . ' לחודש · ' . (int)$fam['months'] . ' חודשים · ' . payer_label($fam), '⚙'); ?>
-<form method="post"><?= csrf_field() ?><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="act" value="save">
+<form method="post"><?= csrf_field() ?><input type="hidden" name="_snap" value="<?= e($famSnap !== '' ? $famSnap : snap_make($fam)) ?>"><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="act" value="save">
   <div class="fg">
     <label>שם משפחה<input name="name" maxlength="120" value="<?= e($fam['name']) ?>" required></label>
     <label>תעריף חודשי למשפחה (₪)<input name="monthly" inputmode="decimal" value="<?= e((float)$fam['monthly'] == 0 ? '0' : rtrim(rtrim((string)$fam['monthly'], '0'), '.')) ?>"></label>

@@ -11,6 +11,7 @@ $err = ''; $msg = ''; $prev = null; $token = '';
 function cstaged(string $t): ?string { return preg_match('/^[a-f0-9]{32}$/', $t) ? PRIV . '/storage/col_' . $t . '.bin' : null; }
 foreach (glob(PRIV . '/storage/col_*.bin') ?: [] as $f) if (filemtime($f) < time() - 3600) @unlink($f);
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+  bulk_lock_or_fail();   // פעולה מרוכזת אחת בכל רגע
   csrf_check();
   $act = (string)($_POST['act'] ?? '');
   if ($act === 'preview') {

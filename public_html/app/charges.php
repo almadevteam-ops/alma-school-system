@@ -3,7 +3,7 @@ require __DIR__ . '/../../private/lib/bootstrap.php';
 $u = require_role(COLLECTION_ROLES);
 $msg = ''; $err = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-  csrf_check();
+  csrf_check(); bulk_lock_or_fail();
   if (($_POST['act'] ?? '') === 'void_all') {
     if ($u['role'] !== 'admin') fail_page(403, 'פעולה למנהלת בלבד.');
     $label = (string)($_POST['label'] ?? '');
@@ -38,6 +38,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $CI = null;   // תצוגה מקדימה של עדכון מקובץ
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array(($_POST['act'] ?? ''), ['ci_preview', 'ci_apply'], true)) {
+  bulk_lock_or_fail();
   csrf_check(); $clabel = (string)($_POST['label'] ?? '');
   $ck = db()->prepare('SELECT 1 FROM charges WHERE label = ? AND voided_at IS NULL LIMIT 1'); $ck->execute([$clabel]);
   if (!$ck->fetchColumn()) { $err = 'הגבייה לא נמצאה.'; }

@@ -15,6 +15,7 @@ function existing_students(): array { return db()->query('SELECT name, grade, id
 foreach (glob(PRIV . '/storage/imp_*.bin') ?: [] as $f) if (filemtime($f) < time() - 3600) @unlink($f);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+  bulk_lock_or_fail();   // פעולה מרוכזת אחת בכל רגע
   csrf_check();
   $act = (string)($_POST['act'] ?? '');
   if ($act === 'preview') {

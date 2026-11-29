@@ -10,6 +10,7 @@ $fams = inc_fams();
 $mname = ['hok_card' => 'אשראי', 'hok_bank' => 'בנקאי', 'check' => 'צ׳ק', 'cash' => 'מזומן', 'other' => 'אחר'];
 function inc_have(string $key, int $fid): bool { $q = db()->prepare("SELECT 1 FROM payments WHERE ref = ? AND family_id = ? AND batch LIKE 'inc%' AND voided_at IS NULL LIMIT 1"); $q->execute([$key, $fid]); return (bool)$q->fetchColumn(); }
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+  bulk_lock_or_fail();   // פעולה מרוכזת אחת בכל רגע
   csrf_check(); $act = (string)($_POST['act'] ?? '');
   if ($act === 'preview') {
     $f = $_FILES['rep'] ?? null;

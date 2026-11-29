@@ -19,6 +19,7 @@ function payimp_existing(PDO $pdo, array $rows): array {
   return $have;
 }
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+  bulk_lock_or_fail();   // פעולה מרוכזת אחת בכל רגע
   csrf_check();
   $act = (string)($_POST['act'] ?? '');
   if ($act === 'preview_paste') {

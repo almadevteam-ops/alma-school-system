@@ -1127,3 +1127,16 @@
     sent = true; btn.disabled = true; say('שולח…'); post({ Name: 'FinishTransaction2', Value: cfg.value });
   });
 })();
+
+// עבודה במקביל: מציג מי עוד צופה בתיק/תלמידה עכשיו (פינג כל 40 שניות).
+(function () {
+  var box = document.getElementById('presence'); if (!box) return;
+  function tick() {
+    if (document.hidden) return;
+    fetch(box.getAttribute('data-url'), { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (j) {
+      box.textContent = j.text || ''; box.className = 'presence' + (j.text ? '' : ' hid');
+    }).catch(function () {});
+  }
+  setInterval(tick, 40000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) tick(); });
+})();

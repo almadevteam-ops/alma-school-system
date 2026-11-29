@@ -14,6 +14,29 @@ function rem_email(int $uid): string {
   foreach ([(string)($x['email'] ?? ''), (string)($x['mfa_email'] ?? '')] as $m) if (filter_var($m, FILTER_VALIDATE_EMAIL)) return $m;
   return '';
 }
+/** האם עמודת הנמענים קיימת (אחרי "עדכון מסד נתונים"). */
+function rem_has_rcpt(): bool {
+  static $ok = null;
+  if ($ok === null) { try { $ok = (bool)db()->query("SHOW COLUMNS FROM reminders LIKE 'rcpt'")->fetch(); } catch (Throwable $t) { $ok = false; } }
+  return $ok;
+}
+/** מזהי הנמענים של תזכורת: מי שנבחרו, ואם לא נבחרו – היוצרת. */
+function rem_recipients(array $r): array {
+  $ids = array_values(array_unique(array_filter(array_map('intval', explode(',', (string)($r['rcpt'] ?? ''))))));
+  return $ids ?: [(int)$r['user_id']];
+}
+/** שמות הנמענים להצגה. */
+function rem_rcpt_names(array $r): string {
+  $ids = rem_recipients($r); $in = implode(',', array_map('intval', $ids));
+  try { $n = db()->query("SELECT COALESCE(NULLIF(display_name, ''), username) FROM users WHERE id IN ($in) ORDER BY display_name")->fetchAll(PDO::FETCH_COLUMN); } catch (Throwable $t) { $n = []; }
+  return implode(', ', $n);
+}
+/** משתמשות פעילות שאפשר לשלוח להן תזכורת: [id => [שם, מייל]]. */
+function rem_users(): array {
+  $o = [];
+  try { foreach (db()->query("SELECT id, display_name, username FROM users WHERE active = 1 ORDER BY display_name, username")->fetchAll() as $x) $o[(int)$x['id']] = [(string)($x['display_name'] !== '' ? $x['display_name'] : $x['username']), rem_email((int)$x['id'])]; } catch (Throwable $t) {}
+  return $o;
+}
 /** התאריך הבא ביום $dom (1-31, מקוצר לסוף החודש) שאינו לפני $from. */
 function rem_next_dom(int $dom, string $from): string {
   $t = strtotime($from); $y = (int)date('Y', $t); $m = (int)date('n', $t);
@@ -40,12 +63,16 @@ function rem_compose(array $r): array {
   $body = (string)$r['body'] . "\n\n—\nמשפחת $fn" . ($sum ? ' · ' . ($sum['balance'] < -0.004 ? 'זכות ' : 'יתרת חוב ') . money(abs($sum['balance'])) : '') . "\nפתיחת תיק הגבייה: $link\nתזכורת זו נוצרה במערכת עלמא (" . rem_when($r) . ').';
   return ['❗❗ ' . (string)$r['title'], $body];
 }
-/** שולחת תזכורת אחת למשתמש שיצר אותה. מחזירה [ok, הודעה]. */
-function rem_send(array $r): array {
-  $to = rem_email((int)$r['user_id']);
-  if ($to === '') return [false, 'אין כתובת מייל למשתמש (אפשר להגדיר ב"אבטחה")'];
-  [$s, $b] = rem_compose($r);
-  return send_mail($to, $s, $b) ? [true, $to] : [false, (string)($GLOBALS['MAIL_ERR'] ?? 'השליחה נכשלה')];
+/** שולחת תזכורת לנמענים שלה (או רק ל-$only כשזו בדיקה). מחזירה [ok, הודעה]: ok אם נשלחה לפחות לאחד. */
+function rem_send(array $r, ?array $only = null): array {
+  $ids = $only ?? rem_recipients($r); [$s, $b] = rem_compose($r); $sent = []; $bad = [];
+  foreach ($ids as $uid) {
+    $to = rem_email((int)$uid);
+    if ($to === '') { $bad[] = 'אין מייל למשתמש ' . (int)$uid; continue; }
+    if (send_mail($to, $s, $b)) $sent[] = $to; else $bad[] = $to . ': ' . (string)($GLOBALS['MAIL_ERR'] ?? 'השליחה נכשלה');
+  }
+  if ($sent) return [true, implode(', ', $sent) . ($bad ? ' (נכשל: ' . implode('; ', $bad) . ')' : '')];
+  return [false, $bad ? implode('; ', $bad) . ' (אפשר להגדיר מייל ב"אבטחה")' : 'אין נמענים'];
 }
 /** מריצה את כל התזכורות שהגיע זמנן. בטוחה להרצה חוזרת (תופסת את התזכורת לפני השליחה). */
 function rem_cycle(): int {
