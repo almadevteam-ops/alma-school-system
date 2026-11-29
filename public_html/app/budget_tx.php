@@ -3,7 +3,11 @@ require __DIR__ . '/../../private/lib/bootstrap.php';
 $me = require_role(['admin']);
 $by = (string)($me['name'] ?: $me['username']);
 $f = budget_filters(); $cats = budget_cats(); $units = budget_units();
-$keep = array_filter(['y' => $f['yr'], 'q' => $f['q'], 'cat' => $f['cat'], 'unit' => $f['unit'], 'type' => $f['type'], 'doc' => $f['doc'], 'month' => $f['month'], 's' => (string)($_GET['s'] ?? ''), 'dir' => (string)($_GET['dir'] ?? ''), 'p' => (string)($_GET['p'] ?? '')], fn($v) => $v !== '' && $v !== '1');
+// כל חודש בעמוד נפרד: ברירת המחדל היא החודש האחרון עם תנועות. month=all מציג את כל החודשים, וחיפוש טקסט חופשי מחפש בכולם.
+$mAvail = budget_months($f);
+if ($mAvail && (($f['month'] !== '' && !isset($mAvail[$f['month']]) && ($_GET['month'] ?? '') !== 'all') || (!isset($_GET['month']) && $f['q'] === '' && empty($_GET['csv']) && empty($_GET['xpdf']) && empty($_GET['pdf'])))) $f['month'] = (string)array_key_first($mAvail);
+$monthAll = ($_GET['month'] ?? '') === 'all';
+$keep = array_filter(['y' => $f['yr'], 'q' => $f['q'], 'cat' => $f['cat'], 'unit' => $f['unit'], 'type' => $f['type'], 'doc' => $f['doc'], 'month' => $monthAll ? 'all' : $f['month'], 's' => (string)($_GET['s'] ?? ''), 'dir' => (string)($_GET['dir'] ?? ''), 'p' => (string)($_GET['p'] ?? '')], fn($v) => $v !== '' && $v !== '1');
 $self = 'budget_tx.php' . ($keep ? '?' . http_build_query($keep) : '');
 [$wh, $wa] = budget_where($f);
 $SORT = ['d' => 'tx_date', 'n' => 'name', 'a' => 'amount', 'c' => 'category', 'u' => 'unit']; $sk = (string)($_GET['s'] ?? 'd'); if (!isset($SORT[$sk])) $sk = 'd'; $sd = ($_GET['dir'] ?? 'desc') === 'asc' ? 'asc' : 'desc';
@@ -180,8 +184,8 @@ $msg = $_SESSION['bmsg'] ?? null; unset($_SESSION['bmsg']);
 $q = db()->prepare("SELECT COUNT(*) n, SUM(CASE WHEN is_income=0 THEN amount ELSE 0 END) ex, SUM(CASE WHEN is_income=1 THEN amount ELSE 0 END) inc FROM budget_tx $wh"); $q->execute($wa); $tot = $q->fetch();
 $per = 200; $pages = max(1, (int)ceil((int)$tot['n'] / $per)); $p = min($pages, max(1, (int)($_GET['p'] ?? 1)));
 $q = db()->prepare("SELECT * FROM budget_tx $wh ORDER BY {$SORT[$sk]} $sd, id $sd LIMIT $per OFFSET " . (($p - 1) * $per)); $q->execute($wa); $rows = $q->fetchAll(); $hasPay = bpay_ready(); $bdocs = $hasPay ? bdoc_by_tx(array_map('intval', array_column($rows, 'id'))) : [];
-$lastM = ''; $mSum = [];
-$q = db()->prepare("SELECT DATE_FORMAT(tx_date,'%Y-%m') k, COUNT(*) n, SUM(CASE WHEN is_income=0 THEN amount ELSE 0 END) ex, SUM(CASE WHEN is_income=1 THEN amount ELSE 0 END) inc FROM budget_tx $wh GROUP BY k"); $q->execute($wa);
+$lastM = ''; $mSum = []; [$wh2, $wa2] = budget_where(['month' => ''] + $f);   // רשימת החודשים לניווט: כל החודשים של הסינון, בלי הגבלת החודש
+$q = db()->prepare("SELECT DATE_FORMAT(tx_date,'%Y-%m') k, COUNT(*) n, SUM(CASE WHEN is_income=0 THEN amount ELSE 0 END) ex, SUM(CASE WHEN is_income=1 THEN amount ELSE 0 END) inc FROM budget_tx $wh2 GROUP BY k"); $q->execute($wa2);
 foreach ($q->fetchAll() as $r) $mSum[$r['k']] = $r;
 $editId = (int)($_GET['edit'] ?? 0); $ed = null;
 if ($editId) { $q = db()->prepare('SELECT * FROM budget_tx WHERE id=?'); $q->execute([$editId]); $ed = $q->fetch() ?: null; }
@@ -222,11 +226,16 @@ page_head('תקציב – תנועות');
   <label>יחידה<select name="unit"><?= $opt($units, $f['unit'], 'הכול') ?></select></label>
   <label>סוג<select name="type"><option value="">הכול</option><option value="out"<?= $f['type'] === 'out' ? ' selected' : '' ?>>הוצאות</option><option value="in"<?= $f['type'] === 'in' ? ' selected' : '' ?>>הכנסות</option></select></label>
   <label>מסמכים<select name="doc"><?php foreach ([''=>'הכול','ni'=>'חסרה חשבונית','nr'=>'חסרה קבלה','nb'=>'חסרים שניהם','ok'=>'יש חשבונית וקבלה'] as $k => $l) echo '<option value="' . $k . '"' . ($f['doc'] === $k ? ' selected' : '') . '>' . e($l) . '</option>'; ?></select></label>
-  <?= budget_month_select($f) ?>
+  <?= budget_month_select($f, 'all') ?>
 </form>
 <p><b><?= (int)$tot['n'] ?></b> תנועות · הוצאות <b><?= e(budget_money0($tot['ex'])) ?></b> · הכנסות <b class="ok"><?= e(budget_money0($tot['inc'])) ?></b> · <a href="<?= e($self . (str_contains($self, '?') ? '&' : '?') . 'csv=1') ?>">ייצוא CSV (לפי הסינון)</a> · <a href="<?= e($self . (str_contains($self, '?') ? '&' : '?') . 'xpdf=1') ?>">ייצוא PDF (לפי הסינון)</a></p>
-<?php if ($mSum): krsort($mSum); $mo = array_diff_key($keep, ['month' => 1, 'p' => 1]); ?>
-<p class="subnav"><a class="btn<?= $f['month'] === '' ? '' : ' sec' ?>" href="<?= e('budget_tx.php' . ($mo ? '?' . http_build_query($mo) : '')) ?>">כל החודשים</a> <?php foreach ($mSum as $k => $m) echo '<a class="btn' . ($f['month'] === (string)$k ? '' : ' sec') . '" href="' . e('budget_tx.php?' . http_build_query($mo + ['month' => $k])) . '">' . e(budget_month_label((string)$k)) . ' (' . (int)$m['n'] . ')</a> '; ?></p>
+<?php if ($mSum): krsort($mSum); $mk2 = array_keys($mSum); $mo = array_diff_key($keep, ['month' => 1, 'p' => 1]); $mLink = fn(string $m) => 'budget_tx.php?' . http_build_query($mo + ['month' => $m]); $ci = array_search($f['month'], $mk2, true); ?>
+<div class="mnav"><?php if ($f['month'] !== '' && $ci !== false): ?>
+  <?= $ci < count($mk2) - 1 ? '<a class="btn sec" href="' . e($mLink($mk2[$ci + 1])) . '">› ' . e(budget_month_label($mk2[$ci + 1])) . '</a>' : '' ?>
+  <b class="mcur"><?= e(budget_month_label($f['month'])) ?></b>
+  <?= $ci > 0 ? '<a class="btn sec" href="' . e($mLink($mk2[$ci - 1])) . '">' . e(budget_month_label($mk2[$ci - 1])) . ' ‹</a>' : '' ?>
+<?php else: ?><b class="mcur">כל החודשים</b><?php endif; ?></div>
+<p class="subnav"><a class="btn<?= $f['month'] === '' ? '' : ' sec' ?>" href="<?= e($mLink('all')) ?>">כל החודשים</a> <?php foreach ($mSum as $k => $m) echo '<a class="btn' . ($f['month'] === (string)$k ? '' : ' sec') . '" href="' . e($mLink((string)$k)) . '">' . e(budget_month_label((string)$k)) . ' (' . (int)$m['n'] . ')</a> '; ?></p>
 <?php endif; ?>
 <?php if ($rows): ?>
 <form method="post" class="autosave" action="<?= e($self) ?>"><?= csrf_field() ?><input type="hidden" name="act" value="save">
@@ -235,7 +244,7 @@ page_head('תקציב – תנועות');
 <tr><th><?= $sortLink('d', 'תאריך') ?></th><th><?= $sortLink('n', 'שם') ?></th><th>תיאור</th><th>אסמכתה</th><th><?= $sortLink('a', 'סכום') ?></th><th><?= $sortLink('c', 'קטגוריה') ?></th><th><?= $sortLink('u', 'יחידה') ?></th><th>חשבונית</th><th>קבלה</th><?= $hasPay ? '<th>שולם</th>' : '' ?><th></th></tr>
 <?php foreach ($rows as $r): $id = (int)$r['id'];
   $mk = substr($r['tx_date'], 0, 7);
-  if ($sk === 'd' && $mk !== $lastM): $lastM = $mk; $ms = $mSum[$mk] ?? ['n' => 0, 'ex' => 0, 'inc' => 0]; ?>
+  if ($sk === 'd' && $f['month'] === '' && $mk !== $lastM): $lastM = $mk; $ms = $mSum[$mk] ?? ['n' => 0, 'ex' => 0, 'inc' => 0]; ?>
 <tr class="mhd"><td colspan="<?= $hasPay ? 11 : 10 ?>"><b><?= e(budget_month_label($mk)) ?></b> · <?= (int)$ms['n'] ?> תנועות · הוצאות <b><?= e(budget_money0($ms['ex'])) ?></b> · הכנסות <b class="ok"><?= e(budget_money0($ms['inc'])) ?></b></td></tr>
 <?php endif; ?>
 <tr<?= $r['category'] === '' ? ' class="unm"' : '' ?>><td class="n"><?= e(date('d/m/Y', strtotime($r['tx_date']))) ?><input type="hidden" name="ids[]" value="<?= $id ?>"></td><td><?= $r['is_income'] ? e($r['name']) : '<a href="budget_suppliers.php?y=all&amp;s=' . rawurlencode(trim($r['name'])) . '">' . e($r['name']) . '</a>' ?></td><td><?= e($r['descr']) ?></td><td><?= e($r['ref']) ?></td>
@@ -271,12 +280,14 @@ page_head('תקציב – תנועות');
   <p class="bar"><button name="act" value="pdf_apply" data-confirm="לייבא את <?= $nNew ?> התנועות שסומנו?">ייבוא התנועות שסומנו</button><button name="act" value="pdf_cancel" class="sec" formnovalidate>ביטול</button></p>
 </form>
 <?php endif; ?>
-<details class="card" id="impcard"><summary><b>ייבוא פירוט חברת האשראי (דביט כא"ל)</b></summary>
+<?php [$lastBank, $lastCard, $lastRun] = budget_last_imports(); $fmtD = fn(?string $d) => $d ? date('d/m/y', strtotime($d)) : 'עדיין לא יובא'; ?>
+<p class="card impst"><b>מעודכן עד:</b> בנק <b class="<?= $lastBank ? 'ok' : 'er' ?>"><?= e($fmtD($lastBank)) ?></b> · אשראי <b class="<?= $lastCard ? 'ok' : 'er' ?>"><?= e($fmtD($lastCard)) ?></b><?php if ($lastRun): ?> <span class="mu">· יבוא אחרון בוצע ב-<?= e(date('d/m/y H:i', strtotime($lastRun))) ?></span><?php endif; ?> <span class="mu">· יש לייבא קבצים חדשים מהתאריך הזה והלאה.</span></p>
+<details class="card" id="impcard"><summary><b>ייבוא פירוט חברת האשראי (דביט כא"ל)</b> <span class="mu">· מעודכן עד <?= e($fmtD($lastCard)) ?></span></summary>
   <form method="post" enctype="multipart/form-data" class="bar" action="<?= e($self) ?>"><?= csrf_field() ?><input type="hidden" name="act" value="import"><input type="hidden" name="card_only" value="1"><label>דוח פירוט עסקאות של כרטיס האשראי (Excel, אפשר כמה כרטיסים או חודשים יחד)<input type="file" name="file[]" accept=".xlsx" multiple required></label><button>ייבוא פירוט אשראי</button></form>
   <p class="mu">בדוח הבנק כל חיוב אשראי מופיע כשורה אחת בשם "דביט כא"ל". כשמעלים כאן את פירוט הרכישות של חברת האשראי, המערכת מתאימה את הרכישות לשורת החיוב לפי הסכום, מחליפה את שורת החיוב ברכישות עצמן (עם שם בית העסק והתאריך), ומשייכת כל רכישה לקטגוריה לפי הכללים. מה שלא זוהה נשאר "לא משויך" לשיוך ידני. מוצגת תצוגה מקדימה לאישור לפני השמירה, ואין ספירה כפולה: אפשר להעלות את הפירוט לפני דוח הבנק או אחריו.</p>
   <p class="mu">הדוח מורד מאתר חברת האשראי (פירוט עסקאות לחיוב), ואם הקובץ לא נקלט, יש להעלות אותו כפי שהורד, בלי לערוך.</p>
 </details>
-<details class="card" id="imp"><summary><b>ייבוא מ-Excel או CSV</b></summary>
+<details class="card" id="imp"><summary><b>ייבוא מ-Excel או CSV</b> <span class="mu">· בנק מעודכן עד <?= e($fmtD($lastBank)) ?></span></summary>
   <form method="post" enctype="multipart/form-data" class="bar" action="<?= e($self) ?>" data-bpdf><?= csrf_field() ?><input type="hidden" name="act" value="import"><input type="hidden" name="rows" value=""><label>קבצים (אפשר לבחור עד 20 יחד: PDF / xlsx / xls / csv)<input type="file" name="file[]" accept=".pdf,.xlsx,.csv,.xls,.htm,.html" multiple required></label><button>ייבוא</button> <span id="bpdf-msg" class="mu" role="status"></span></form>
   <?php $nIb = (int)db()->query("SELECT COUNT(*) FROM budget_tx WHERE name = '" . BUDGET_IB . "' AND category = ''")->fetchColumn(); if ($nIb > 0): ?><p class="aptn"><b><?= $nIb ?></b> שורות "העברה באינטרנט" מדוח הבנק ממתינות לפירוט. יש להעלות כאן את <b>רשימת ההעברות</b> (PDF) מהבנק, והן יתמלאו בשם הספק, בתיאור ובקטגוריה בלי להוסיף תנועות כפולות.</p><?php endif; ?>
   <p class="mu"><b>קובץ PDF:</b> רשימת העברות או תנועות חשבון מהבנק. המערכת קוראת את התנועות, משייכת לקטגוריות לפי הכללים, ומציגה תצוגה מקדימה לאישור. מה שלא זוהה נשאר "לא משויך" לשיוך ידני.</p>

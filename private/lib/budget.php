@@ -169,6 +169,14 @@ function budget_has_card(): bool {
   if ($ok === null) { try { $ok = (bool)db()->query("SHOW COLUMNS FROM budget_tx LIKE 'src'")->fetch() && (bool)db()->query("SHOW TABLES LIKE 'budget_tomb'")->fetch(); } catch (Throwable $t) { $ok = false; } }
   return $ok;
 }
+/** תאריך התנועה האחרונה לכל מקור יבוא: [בנק, אשראי, מועד היבוא האחרון]. בנק = תנועות שאינן מפירוט האשראי. */
+function budget_last_imports(): array {
+  $pdo = db(); $card = budget_has_card();
+  $bank = $pdo->query('SELECT MAX(tx_date) FROM budget_tx' . ($card ? " WHERE src = ''" : ''))->fetchColumn() ?: null;
+  $cd = $card ? ($pdo->query("SELECT MAX(tx_date) FROM budget_tx WHERE src IN ('card','cardok')")->fetchColumn() ?: null) : null;
+  $run = null; try { $run = $pdo->query("SELECT MAX(created_at) FROM audit_log WHERE action = 'budget_import'")->fetchColumn() ?: null; } catch (Throwable $t) {}
+  return [$bank, $cd, $run];
+}
 /** תת-קבוצה של סכומים (באגורות) ששווה ליעד. מעדיפה פריטים מוקדמים. מחזירה אינדקסים או null. */
 function budget_subset(array $cents, int $target): ?array {
   $n = count($cents); if ($n === 0 || $n > 40) return null;
@@ -344,8 +352,8 @@ function budget_months(array $f): array {
   return array_column($q->fetchAll(), 'n', 'k');
 }
 /** בורר חודש: "כל החודשים" או חודש מסוים. */
-function budget_month_select(array $f): string {
-  $o = '<option value="">כל החודשים</option>'; $ms = budget_months($f);
+function budget_month_select(array $f, string $allVal = ''): string {
+  $o = '<option value="' . e($allVal) . '"' . ($allVal !== '' && ($_GET['month'] ?? '') === $allVal ? ' selected' : '') . '>כל החודשים</option>'; $ms = budget_months($f);
   if ($f['month'] !== '' && !isset($ms[$f['month']])) $ms = [$f['month'] => 0] + $ms;
   foreach ($ms as $k => $n) $o .= '<option value="' . e((string)$k) . '"' . ($f['month'] === (string)$k ? ' selected' : '') . '>' . e(budget_month_label((string)$k)) . ' (' . (int)$n . ')</option>';
   return '<label>חודש<select name="month">' . $o . '</select></label>';

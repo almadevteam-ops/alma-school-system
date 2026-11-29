@@ -341,3 +341,24 @@ button.wa,.btn.wa{background:#25d366;color:#0b3d1c;border-color:#25d366}button.w
 tr.mhd td{background:#eef3f8;border-top:2px solid #9db4cc;padding:.5em .6em}
 .role.r-registrar{background:#e3efe6}
 .role.r-counselor{background:#e8e3f1}
+.mnav{display:flex;align-items:center;justify-content:center;gap:1em;margin:.6em 0}.mnav .mcur{font-size:1.15em}
+
+/* לתשלום: טבלה קומפקטית שלא נחתכת, כפתורים בשתי עמודות */
+.payq table{table-layout:auto}.payq th,.payq td{padding:8px 6px;vertical-align:top}.payq th{font-size:.88em;line-height:1.2}
+.payq td.act{width:1%;white-space:normal}.payq .pacts{display:grid;grid-template-columns:repeat(2,auto);gap:5px;justify-content:start}
+.payq .pacts button,.payq .pacts .btn{padding:6px 9px;font-size:.88em;white-space:nowrap;text-align:center}
+.payq td .pay-in{width:6.5em}.payq td:nth-child(1){min-width:9em;max-width:15em}
+@media(max-width:900px){.payq .pacts{grid-template-columns:1fr}}
+@media(max-width:700px){
+ .payq table,.payq tbody,.payq tr,.payq td{display:block;width:100%;box-sizing:border-box}.payq tr:first-child{display:none}
+ .payq tr{border:1px solid var(--ln);border-radius:12px;margin:0 0 10px;padding:6px 4px;background:#fff}
+ .payq td{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:5px 8px;max-width:none!important;min-width:0!important;white-space:normal!important;text-align:left}
+ .payq td::before{content:attr(data-l);color:var(--mu);font-size:.85em;flex:none;text-align:right}
+ .payq td:first-child{display:block;text-align:right}.payq td:first-child::before{display:none}
+ .payq td.act{width:100%}.payq .pacts{grid-template-columns:1fr 1fr;width:100%}
+}
+/* לתשלום: פיצול קובץ עם הרבה חשבוניות */
+.bk{border:1px solid var(--ln);border-radius:12px;padding:10px 12px;margin:10px 0;background:#fff}.bk.done{background:#f1f8f1}.bk.bad{border-color:#c0392b;background:#fdf2f2}
+.bk-top{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:8px}.bk-body{display:flex;gap:14px;align-items:flex-start}
+.bk-th{width:110px;height:auto;border:1px solid var(--ln);border-radius:6px;flex:none}.bk-f{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px 12px;flex:1}.bk-f label{display:flex;flex-direction:column;gap:3px;font-size:.88em}.bk-f label.wide{grid-column:1/-1}.bk-f input,.bk-f select{width:100%;box-sizing:border-box}
+.bk-ac{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}@media(max-width:700px){.bk-body{flex-direction:column}.bk-th{width:90px}}

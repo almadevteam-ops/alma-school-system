@@ -835,6 +835,9 @@
       say('מזהה טקסט מהתמונה…'); return r[1].recognize(c);
     }).then(function (res) { return clean(res.data.text || ''); });
   }
+  function ocrCanvas(src) {
+    return worker().then(function (w) { say('מזהה טקסט מהתמונה…'); return w.recognize(src); }).then(function (res) { return clean(res.data.text || ''); });
+  }
   function num(s) { s = s.replace(/[^\d.,]/g, ''); if (/,\d{2}$/.test(s) && s.indexOf('.') < 0) s = s.replace(/\./g, '').replace(',', '.'); else s = s.replace(/,/g, ''); var n = parseFloat(s); return isNaN(n) ? null : n; }
   function amounts(l) { var m = l.match(/\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2}/g) || []; return m.map(num).filter(function (n) { return n !== null; }); }
   function iso(d, m, y) { y = +y; if (y < 100) y += 2000; d = +d; m = +m; if (m < 1 || m > 12 || d < 1 || d > 31 || y < 2000 || y > 2100) return ''; return y + '-' + ('0' + m).slice(-2) + '-' + ('0' + d).slice(-2); }
@@ -862,6 +865,7 @@
       if (!j || !j.ok) return; setv('category', j.category); setv('unit', j.unit); setv('bank', j.bank); setv('branch', j.branch); setv('account', j.account);
     }).catch(function () {});
   }
+  window.__almaInv = { load: load, extract: extract, ocrCanvas: ocrCanvas, clean: clean, BASE: BASE, token: function () { return form.elements['_t'].value; }, action: function () { return form.getAttribute('action') || location.pathname; } };
   if (!fi) return;
   fi.addEventListener('change', function () {
     var f = fi.files && fi.files[0]; if (!f) return; say('קורא את החשבונית…');
@@ -939,3 +943,152 @@
 
 // ייבוא טלפונים: "סימון הכול"
 (function () { var a = document.getElementById('phall'); if (!a) return; a.addEventListener('change', function () { document.querySelectorAll('input.phc').forEach(function (c) { c.checked = a.checked; }); }); })();
+
+// תקציב › לתשלום: קובץ אחד עם הרבה חשבוניות. הדפדפן קורא כל עמוד, מחלק לחשבוניות, ושומר כל חשבונית כקובץ PDF נפרד.
+(function () {
+  var go = document.getElementById('bulk-go'); if (!go) return;
+  var fi = document.getElementById('bulk-file'), msg = document.getElementById('bulk-msg'), out = document.getElementById('bulk-out'), act = document.getElementById('bulk-act'), sum = document.getElementById('bulk-sum');
+  var pages = [], groups = [], busy = false;
+  function say(t) { msg.textContent = t; }
+  function el(tag, cls, txt) { var e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; }
+  function A() { return window.__almaInv; }
+  function sizeCanvas(w, h, max) { var k = Math.min(1, max / Math.max(w, h)); var c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k)); return c; }
+  function toJpeg(c) { return new Promise(function (res) { c.toBlob(function (b) { b.arrayBuffer().then(function (ab) { res(new Uint8Array(ab)); }); }, 'image/jpeg', 0.8); }); }
+  function thumb(c) { var t = sizeCanvas(c.width, c.height, 220); t.getContext('2d').drawImage(c, 0, 0, t.width, t.height); return t.toDataURL('image/jpeg', 0.6); }
+  function pdfPageText(pg) {
+    return pg.getTextContent().then(function (tc) {
+      var it = tc.items.filter(function (i) { return i.str && i.str.trim() !== ''; }).map(function (i) { return { s: A().clean(i.str), x: i.transform[4], y: i.transform[5] }; });
+      it.sort(function (a, b) { return Math.abs(a.y - b.y) > 3 ? b.y - a.y : b.x - a.x; });
+      var lines = [], cur = null, cy = null;
+      it.forEach(function (i) { if (cy === null || Math.abs(i.y - cy) > 3) { cur = []; lines.push(cur); cy = i.y; } cur.push(i.s); });
+      return lines.map(function (l) { return l.join(' '); }).join('\n');
+    });
+  }
+  // הוספת עמוד: JPEG לשמירה, תמונה קטנה לתצוגה, וטקסט לזיהוי (מ-PDF או ב-OCR לעמוד סרוק)
+  function addPage(c, text) {
+    var p = { w: c.width, h: c.height, thumb: thumb(c), text: text || '' };
+    return toJpeg(c).then(function (u8) { p.jpg = u8; if (p.text.replace(/\s/g, '').length >= 25) return p; return A().ocrCanvas(c).then(function (t) { p.text = t; return p; }); }).then(function (pp) { pp.ext = A().extract(pp.text); pages.push(pp); });
+  }
+  function readFile(f, n, N) {
+    var isPdf = /pdf/i.test(f.type) || /\.pdf$/i.test(f.name);
+    if (!isPdf) { return createImageBitmap(f).then(function (b) { var c = sizeCanvas(b.width, b.height, 2000), x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(b, 0, 0, c.width, c.height); say('קורא קובץ ' + n + ' מתוך ' + N + '…'); return addPage(c, ''); }); }
+    return A().load('vendor/pdf/pdf.min.js').then(function () { window.pdfjsLib.GlobalWorkerOptions.workerSrc = A().BASE + 'vendor/pdf/pdf.worker.min.js'; return f.arrayBuffer(); })
+      .then(function (b) { return window.pdfjsLib.getDocument({ data: b, isEvalSupported: false }).promise; }).then(function (pdf) {
+        var chain = Promise.resolve();
+        for (var i = 1; i <= pdf.numPages; i++) (function (no) {
+          chain = chain.then(function () { say('קורא עמוד ' + no + ' מתוך ' + pdf.numPages + (N > 1 ? ' (קובץ ' + n + ')' : '') + '…'); return pdf.getPage(no); }).then(function (pg) {
+            return pdfPageText(pg).then(function (t) {
+              var v1 = pg.getViewport({ scale: 1 }), k = Math.min(3, 2000 / Math.max(v1.width, v1.height)), v = pg.getViewport({ scale: k }), c = document.createElement('canvas'); c.width = Math.round(v.width); c.height = Math.round(v.height);
+              var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+              return pg.render({ canvasContext: x, viewport: v }).promise.then(function () { return addPage(c, t); });
+            });
+          });
+        })(i);
+        return chain;
+      });
+  }
+  // חלוקה לחשבוניות: עמוד חדש פותח חשבונית אם יש בו מספר חשבונית אחר, עוסק אחר, או סכום כשלחשבונית הנוכחית כבר יש סכום. עמוד בלי סימנים מצטרף לקודם.
+  function field(e) { return { supplier: e.supplier || '', biz: e.biz || '', ref: e.ref || '', date: e.date || '', due: e.due || '', total: e.total !== undefined ? String(e.total) : '' }; }
+  function mergeV(a, b) { Object.keys(b).forEach(function (k) { if (a[k] === '' ) a[k] = b[k]; }); if (b.total && (!a.total || parseFloat(b.total) > parseFloat(a.total))) a.total = b.total; return a; }
+  function split() {
+    groups = []; var cur = null;
+    pages.forEach(function (p, i) {
+      var e = p.ext, cont = /(?:עמוד|דף|page)\s*[2-9]\b|\b[2-9]\s*(?:\/|מתוך|of)\s*\d/i.test(p.text);
+      var start = i === 0 || (!cont && ((e.ref && e.ref !== cur.v.ref) || (e.biz && cur.v.biz && e.biz !== cur.v.biz) || (e.total !== undefined && cur.v.total && !e.ref && !e.biz)));
+      if (start) { cur = { pages: [i], v: field(e), inc: true, state: 'unpaid', category: '', unit: '', descr: '', bank: '', branch: '', account: '', st: '' }; groups.push(cur); }
+      else { cur.pages.push(i); mergeV(cur.v, field(e)); }
+    });
+  }
+  function selectOf(srcId, val, key, g) { var s = document.createElement('select'); s.innerHTML = document.getElementById(srcId).innerHTML; s.value = val || ''; s.dataset.k = key; return s; }
+  function inp(label, key, val, type, wide) { var l = el('label', wide ? 'wide' : ''); l.appendChild(document.createTextNode(label)); var i = el('input'); i.dataset.k = key; i.value = val || ''; if (type) i.type = type; if (key === 'total') i.setAttribute('inputmode', 'decimal'); l.appendChild(i); return l; }
+  function syncDom() {
+    Array.prototype.forEach.call(out.querySelectorAll('.bk'), function (row, gi) {
+      var g = groups[gi]; if (!g) return; g.inc = row.querySelector('.bk-inc').checked;
+      Array.prototype.forEach.call(row.querySelectorAll('[data-k]'), function (i) { var k = i.dataset.k; if (k === 'state' || k === 'category' || k === 'unit' || k === 'descr') g[k] = i.value; else g.v[k] = i.value; });
+    });
+  }
+  function draw() {
+    out.innerHTML = '';
+    groups.forEach(function (g, gi) {
+      var row = el('div', 'bk' + (g.st === 'ok' ? ' done' : '') + (g.st === 'err' ? ' bad' : '')), top = el('div', 'bk-top');
+      var cb = el('label', 'chk'); var c = el('input', 'bk-inc'); c.type = 'checkbox'; c.checked = g.inc; c.disabled = g.st === 'ok'; cb.appendChild(c); cb.appendChild(document.createTextNode(' חשבונית ' + (gi + 1) + ' · עמוד' + (g.pages.length > 1 ? 'ים ' + (g.pages[0] + 1) + '–' + (g.pages[g.pages.length - 1] + 1) : ' ' + (g.pages[0] + 1)))); top.appendChild(cb);
+      var st = el('span', 'bk-st ' + (g.st === 'ok' ? 'ok' : (g.st === 'err' ? 'er' : 'mu')), g.msg || ''); top.appendChild(st); row.appendChild(top);
+      var body = el('div', 'bk-body'), th = el('img', 'bk-th'); th.src = pages[g.pages[0]].thumb; th.alt = 'תצוגה מקדימה'; body.appendChild(th);
+      var fg = el('div', 'bk-f');
+      fg.appendChild(inp('ספק', 'supplier', g.v.supplier)); fg.appendChild(inp('מספר עוסק', 'biz', g.v.biz)); fg.appendChild(inp('מספר חשבונית', 'ref', g.v.ref));
+      fg.appendChild(inp('תאריך חשבונית', 'date', g.v.date, 'date')); fg.appendChild(inp('לתשלום עד', 'due', g.v.due, 'date')); fg.appendChild(inp('סכום כולל ₪', 'total', g.v.total));
+      var lc = el('label'); lc.appendChild(document.createTextNode('קטגוריה')); lc.appendChild(selectOf('bulk-cats', g.category, 'category')); fg.appendChild(lc);
+      var lu = el('label'); lu.appendChild(document.createTextNode('יחידה')); lu.appendChild(selectOf('bulk-units', g.unit, 'unit')); fg.appendChild(lu);
+      var ls = el('label'); ls.appendChild(document.createTextNode('האם שולמה?')); var ss = document.createElement('select'); ss.dataset.k = 'state'; ss.innerHTML = '<option value="unpaid">לא שולמה (תישאר ב"לתשלום")</option><option value="paid">שולמה (תעבור להוצאות)</option>'; ss.value = g.state; ls.appendChild(ss); fg.appendChild(ls);
+      fg.appendChild(inp('תיאור', 'descr', g.descr, '', true)); body.appendChild(fg); row.appendChild(body);
+      var ac = el('div', 'bk-ac');
+      if (gi > 0 && g.st !== 'ok') { var m = el('button', 'sec', 'חיבור לחשבונית הקודמת'); m.type = 'button'; m.dataset.op = 'merge'; m.dataset.g = gi; ac.appendChild(m); }
+      if (g.pages.length > 1 && g.st !== 'ok') { var s = el('button', 'sec', 'פיצול לעמודים נפרדים'); s.type = 'button'; s.dataset.op = 'split'; s.dataset.g = gi; ac.appendChild(s); }
+      row.appendChild(ac); out.appendChild(row);
+    });
+    act.hidden = !groups.length; var n = groups.filter(function (g) { return g.st !== 'ok'; }).length; sum.textContent = groups.length ? 'זוהו ' + groups.length + ' חשבוניות ב-' + pages.length + ' עמודים.' : '';
+  }
+  function suggestAll() {
+    var chain = Promise.resolve();
+    groups.forEach(function (g) { chain = chain.then(function () {
+      var fd = new FormData(); fd.append('_t', A().token()); fd.append('act', 'suggest'); fd.append('supplier', g.v.supplier); fd.append('biz_id', g.v.biz);
+      return fetch(A().action(), { method: 'POST', body: fd, credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (j) {
+        if (!j || !j.ok) return; if (!g.category) g.category = j.category || ''; if (!g.unit) g.unit = j.unit || ''; g.bank = j.bank || ''; g.branch = j.branch || ''; g.account = j.account || ''; if (!g.v.supplier && j.supplier) g.v.supplier = j.supplier;
+      }).catch(function () {});
+    }); });
+    return chain;
+  }
+  // כתיבת PDF מתמונות JPEG (עמוד לכל תמונה), בלי ספריות חיצוניות
+  function makePdf(imgs) {
+    var enc = new TextEncoder(), parts = [], off = 0, xref = [];
+    function put(x) { var u = typeof x === 'string' ? enc.encode(x) : x; parts.push(u); off += u.length; }
+    function obj(n, head, stream) { xref[n] = off; put(n + ' 0 obj\n' + head + (stream ? '\nstream\n' : '\nendobj\n')); if (stream) { put(stream); put('\nendstream\nendobj\n'); } }
+    put('%PDF-1.4\n'); var N = imgs.length, kids = [];
+    for (var i = 0; i < N; i++) kids.push((3 + i * 3) + ' 0 R');
+    obj(1, '<< /Type /Catalog /Pages 2 0 R >>'); obj(2, '<< /Type /Pages /Kids [' + kids.join(' ') + '] /Count ' + N + ' >>');
+    imgs.forEach(function (im, i) {
+      var pw = 595, ph = Math.round(pw * im.h / im.w * 100) / 100, b = 3 + i * 3, cs = 'q ' + pw + ' 0 0 ' + ph + ' 0 0 cm /Im0 Do Q';
+      obj(b, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + pw + ' ' + ph + '] /Resources << /XObject << /Im0 ' + (b + 2) + ' 0 R >> >> /Contents ' + (b + 1) + ' 0 R >>');
+      obj(b + 1, '<< /Length ' + cs.length + ' >>', enc.encode(cs));
+      obj(b + 2, '<< /Type /XObject /Subtype /Image /Width ' + im.w + ' /Height ' + im.h + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + im.jpg.length + ' >>', im.jpg);
+    });
+    var xo = off, total = 3 + N * 3; put('xref\n0 ' + total + '\n0000000000 65535 f \n');
+    for (var n = 1; n < total; n++) put(('0000000000' + xref[n]).slice(-10) + ' 00000 n \n');
+    put('trailer\n<< /Size ' + total + ' /Root 1 0 R >>\nstartxref\n' + xo + '\n%%EOF');
+    return new Blob(parts, { type: 'application/pdf' });
+  }
+  function saveOne(g) {
+    var v = g.v, fd = new FormData();
+    fd.append('_t', A().token()); fd.append('act', 'bulk_add'); fd.append('supplier', v.supplier); fd.append('biz_id', v.biz); fd.append('ref', v.ref); fd.append('inv_date', v.date); fd.append('due_date', v.due); fd.append('total', v.total);
+    fd.append('category', g.category); fd.append('unit', g.unit); fd.append('descr', g.descr); fd.append('bank', g.bank); fd.append('branch', g.branch); fd.append('account', g.account); fd.append('state', g.state);
+    fd.append('file', makePdf(g.pages.map(function (i) { return pages[i]; })), ((v.supplier || 'invoice').replace(/[^֐-׿A-Za-z0-9 _-]/g, '').trim() || 'invoice') + '.pdf');
+    return fetch(A().action(), { method: 'POST', body: fd, credentials: 'same-origin' }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (x) {
+      if (x.ok && x.j.ok) { g.st = 'ok'; g.msg = '✓ ' + x.j.msg; g.inc = false; } else { g.st = 'err'; g.msg = (x.j && x.j.msg) || 'השמירה נכשלה'; }
+    }).catch(function () { g.st = 'err'; g.msg = 'אין חיבור לשרת'; });
+  }
+  go.addEventListener('click', function () {
+    if (busy) return; var fs = fi.files ? Array.prototype.slice.call(fi.files) : []; if (!fs.length) { say('יש לבחור קובץ.'); return; }
+    busy = true; go.disabled = true; pages = []; groups = []; out.innerHTML = ''; act.hidden = true;
+    var chain = Promise.resolve(); fs.forEach(function (f, i) { chain = chain.then(function () { return readFile(f, i + 1, fs.length); }); });
+    chain.then(function () { split(); say('מזהה ספקים וקטגוריות…'); return suggestAll(); }).then(function () { draw(); say(groups.length ? 'הפיצול הסתיים. יש לעבור על הפרטים, לתקן, ולשמור.' : 'לא נמצאו עמודים.'); })
+      .catch(function (e) { say('הקריאה נכשלה: ' + (e && e.message ? e.message : 'שגיאה') + '. אפשר להעלות חשבונית אחת בכל פעם.'); }).then(function () { busy = false; go.disabled = false; });
+  });
+  out.addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('button[data-op]') : null; if (!b) return; syncDom(); var gi = +b.dataset.g;
+    if (b.dataset.op === 'merge') { var a = groups[gi - 1], c = groups[gi]; a.pages = a.pages.concat(c.pages); mergeV(a.v, c.v); groups.splice(gi, 1); }
+    else { var g = groups[gi], ns = g.pages.map(function (pi) { return { pages: [pi], v: field(pages[pi].ext), inc: true, state: g.state, category: g.category, unit: g.unit, descr: g.descr, bank: g.bank, branch: g.branch, account: g.account, st: '' }; }); ns[0].v = mergeV(ns[0].v, {}); groups.splice.apply(groups, [gi, 1].concat(ns)); }
+    draw();
+  });
+  document.getElementById('bulk-save').addEventListener('click', function () {
+    if (busy) return; syncDom(); var todo = groups.filter(function (g) { return g.inc && g.st !== 'ok'; });
+    if (!todo.length) { sum.textContent = 'לא סומנו חשבוניות לשמירה.'; return; }
+    var bad = todo.filter(function (g) { return !g.v.supplier.trim() || !(parseFloat(String(g.v.total).replace(/,/g, '')) > 0); });
+    if (bad.length) { bad.forEach(function (g) { g.st = 'err'; g.msg = 'חסר שם ספק או סכום'; }); draw(); sum.textContent = 'יש למלא ספק וסכום בחשבוניות המסומנות באדום.'; return; }
+    busy = true; var chain = Promise.resolve(), n = 0;
+    todo.forEach(function (g) { chain = chain.then(function () { sum.textContent = 'שומר ' + (++n) + ' מתוך ' + todo.length + '…'; return saveOne(g); }); });
+    chain.then(function () { syncDomKeep(); draw(); var ok = groups.filter(function (g) { return g.st === 'ok'; }).length, er = groups.filter(function (g) { return g.st === 'err'; }).length; sum.textContent = 'נשמרו ' + ok + ' חשבוניות' + (er ? ', ' + er + ' לא נשמרו (מסומנות באדום)' : '') + '. ';
+      if (ok) { var a = document.createElement('a'); a.href = location.pathname; a.textContent = 'רענון הרשימה'; sum.appendChild(a); } busy = false; });
+  });
+  function syncDomKeep() {}
+  document.getElementById('bulk-clear').addEventListener('click', function () { pages = []; groups = []; out.innerHTML = ''; act.hidden = true; say(''); fi.value = ''; });
+})();

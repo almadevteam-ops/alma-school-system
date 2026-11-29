@@ -30,6 +30,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     else { $a = budget_amount($v); if ($a === null || $a <= 0 || $a > $rem + 0.004) $json(['ok' => false, 'msg' => 'הסכום חייב להיות בין 0 ל-' . budget_money($rem)], 422); $pdo->prepare('UPDATE budget_payables SET pay_now = ? WHERE id = ?')->execute([min($a, $rem), $id]); }
     $json(['ok' => true]);
   }
+  if ($act === 'bulk_add') {   // קובץ אחד עם הרבה חשבוניות: הדפדפן שולח כל חשבונית מפוצלת בנפרד, כאן היא נשמרת
+    $d = $read(); $st = (string)($_POST['state'] ?? '') === 'paid' ? 'paid' : 'unpaid';
+    if ($d['supplier'] === '' || $d['total'] <= 0) $json(['ok' => false, 'msg' => 'חסר שם ספק או סכום'], 422);
+    if ($d['ref'] !== '') { $q = $pdo->prepare('SELECT id FROM budget_payables WHERE supplier = ? AND ref = ? LIMIT 1'); $q->execute([$d['supplier'], $d['ref']]); if ($q->fetch()) $json(['ok' => false, 'dup' => true, 'msg' => 'כבר קיימת חשבונית ' . $d['ref'] . ' של הספק'], 409); }
+    $pid = bpay_add($d, $by); $note = '';
+    if (!empty($_FILES['file']['name'])) { [$did, $er] = bdoc_save($_FILES['file'], 'inv', null, $pid, $by); if (!$did) $note = ' (הקובץ לא נשמר: ' . $er . ')'; }
+    audit('budget_pay_add', 'budget', (string)$pid, $d['supplier'] . ' ' . $d['total'] . ' (פיצול)');
+    if ($st === 'paid') { [$m2, $moved] = bpay_pay($pid, $d['total'], $by); $note = ($moved ? ' · שולמה והועברה להוצאות' : ' · ' . $m2) . $note; }
+    $json(['ok' => true, 'id' => $pid, 'msg' => 'נשמרה' . $note]);
+  }
   if ($act === 'add' || $act === 'update') {
     $d = $read(); $id = (int)($_POST['id'] ?? 0); $to = $act === 'update' ? $self . '?edit=' . $id : $self;
     if ($d['supplier'] === '' || $d['total'] <= 0) $flash('יש למלא שם ספק וסכום.', false, $to . '#pform');
@@ -133,20 +143,29 @@ page_head('תקציב – לתשלום');
   </form>
 </details>
 
+<details class="card" id="bulk"><summary><b>העלאת קובץ אחד עם הרבה חשבוניות (פיצול אוטומטי)</b></summary>
+  <div class="bar"><label>קובץ PDF (או כמה תמונות) שמכיל כמה חשבוניות<input type="file" id="bulk-file" accept="application/pdf,image/jpeg,image/png,image/webp" multiple></label><button type="button" id="bulk-go">פיצול וזיהוי</button><span id="bulk-msg" class="mu" role="status" aria-live="polite"></span></div>
+  <p class="mu">המערכת קוראת כל עמוד, מחלקת לחשבוניות נפרדות (עמוד שממשיך חשבונית קודמת מצורף אליה), ומזהה ספק, מספר חשבונית, תאריכים וסכום. לכל חשבונית אפשר לתקן את הפרטים, לבחור קטגוריה והאם שולמה, לחבר אותה לקודמת או לפצל אותה, ואז לשמור את כולן יחד. כל חשבונית נשמרת כקובץ נפרד. חשבונית שכבר קיימת (אותו ספק ומספר חשבונית) תדולג. קריאת עמודים סרוקים לוקחת כמה שניות לעמוד.</p>
+  <div id="bulk-out"></div>
+  <p class="bar" id="bulk-act" hidden><button type="button" id="bulk-save">שמירת החשבוניות המסומנות</button> <button type="button" class="sec" id="bulk-clear">ביטול</button> <span id="bulk-sum" class="mu" role="status" aria-live="polite"></span></p>
+  <select id="bulk-cats" hidden><?= $opt('') ?></select>
+  <select id="bulk-units" hidden><option value="">— אוטומטי —</option><?php foreach (budget_units() as $uu) echo '<option>' . e($uu) . '</option>'; ?></select>
+</details>
+
 <?php if ($rows): ?>
 <div class="pay-sum"><span>סה"כ לתשלום: <b><?= e(budget_money($remSum)) ?></b></span><span>סומנו למס"ב: <b><?= $selN ?></b> · <b><?= e(budget_money($selSum)) ?></b></span></div>
 <form class="payq card sc"><?= csrf_field() ?><span class="asv mu" role="status" aria-live="polite">סימון למס"ב וסכום לתשלום נשמרים אוטומטית.</span>
-<table><tr><th>ספק</th><th>חשבונית</th><th>לתשלום עד</th><th>קטגוריה</th><th>סה"כ</th><th>שולם</th><th>נותר</th><th>סכום לתשלום עכשיו</th><th>במס"ב</th><th>פרטי בנק</th><th></th></tr>
+<table><tr><th>ספק</th><th>חשבונית</th><th>לתשלום עד</th><th>קטגוריה</th><th>סה"כ</th><th>שולם</th><th>נותר</th><th>לתשלום עכשיו</th><th>במס"ב</th><th>פרטי בנק</th><th>פעולות</th></tr>
 <?php $today = date('Y-m-d'); foreach ($rows as $r): $id = (int)$r['id']; $rem = round((float)$r['total'] - (float)$r['paid_amount'], 2); $bk = $r['bank'] !== '' && $r['account'] !== ''; ?>
 <tr<?= $r['due_date'] && $r['due_date'] < $today ? ' class="unm"' : '' ?>>
-  <td><b><a href="budget_suppliers.php?y=all&amp;s=<?= rawurlencode($r['supplier']) ?>"><?= e($r['supplier']) ?></a></b><?= $r['biz_id'] !== '' ? '<br><span class="mu">עוסק ' . e($r['biz_id']) . '</span>' : '' ?><?php if ($r['descr'] !== ''): ?><br><span class="mu"><?= e($r['descr']) ?></span><?php endif; ?></td>
-  <td><?= e($r['ref']) ?><?= $r['inv_date'] ? '<br><span class="mu">' . e(date('d/m/Y', strtotime($r['inv_date']))) . '</span>' : '' ?><?php foreach ($pdocs[$id] ?? [] as $d): ?><br><a href="budget_file.php?id=<?= (int)$d['id'] ?>" target="_blank" rel="noopener">📎 קובץ</a><?php endforeach; ?></td>
-  <td class="n"><?= $r['due_date'] ? e(date('d/m/Y', strtotime($r['due_date']))) : '—' ?></td><td><?= $r['category'] !== '' ? e($r['category']) : '<span class="mu">— לא משויך —</span>' ?></td>
-  <td class="n"><?= e(budget_money($r['total'])) ?></td><td class="n"><?= (float)$r['paid_amount'] > 0 ? e(budget_money($r['paid_amount'])) . '<br><span class="mu">שולם חלקית</span>' : '—' ?></td><td class="n"><b><?= e(budget_money($rem)) ?></b></td>
-  <td><input class="pay-in" name="pn[<?= $id ?>]" value="<?= e(number_format((float)($r['pay_now'] ?? $rem), 2, '.', '')) ?>" inputmode="decimal" dir="ltr" aria-label="סכום לתשלום"></td>
-  <td><input type="checkbox" name="mv[<?= $id ?>]" value="1"<?= $r['masav'] ? ' checked' : '' ?> aria-label="לתשלום במס&quot;ב"></td>
-  <td><?= $bk ? e($r['bank'] . '-' . $r['branch'] . '-' . $r['account']) : '<span class="pay-miss">חסרים</span>' ?></td>
-  <td class="n"><div class="inl"><button type="button" class="payb" data-id="<?= $id ?>" data-act="pay">רישום תשלום</button> <button type="button" class="sec payb" data-id="<?= $id ?>" data-act="payfull" data-confirm="לרשום את החשבונית כשולמה במלואה ולהעביר להוצאות?">שולם במלואו</button>
+  <td data-l="ספק"><b><a href="budget_suppliers.php?y=all&amp;s=<?= rawurlencode($r['supplier']) ?>"><?= e($r['supplier']) ?></a></b><?= $r['biz_id'] !== '' ? '<br><span class="mu">עוסק ' . e($r['biz_id']) . '</span>' : '' ?><?php if ($r['descr'] !== ''): ?><br><span class="mu"><?= e($r['descr']) ?></span><?php endif; ?></td>
+  <td data-l="חשבונית"><?= e($r['ref']) ?><?= $r['inv_date'] ? '<br><span class="mu">' . e(date('d/m/Y', strtotime($r['inv_date']))) . '</span>' : '' ?><?php foreach ($pdocs[$id] ?? [] as $d): ?><br><a href="budget_file.php?id=<?= (int)$d['id'] ?>" target="_blank" rel="noopener">📎 קובץ</a><?php endforeach; ?></td>
+  <td class="n" data-l="לתשלום עד"><?= $r['due_date'] ? e(date('d/m/Y', strtotime($r['due_date']))) : '—' ?></td><td data-l="קטגוריה"><?= $r['category'] !== '' ? e($r['category']) : '<span class="mu">— לא משויך —</span>' ?></td>
+  <td class="n" data-l="סה&quot;כ"><?= e(budget_money($r['total'])) ?></td><td class="n" data-l="שולם"><?= (float)$r['paid_amount'] > 0 ? e(budget_money($r['paid_amount'])) . '<br><span class="mu">שולם חלקית</span>' : '—' ?></td><td class="n" data-l="נותר"><b><?= e(budget_money($rem)) ?></b></td>
+  <td data-l="לתשלום עכשיו"><input class="pay-in" name="pn[<?= $id ?>]" value="<?= e(number_format((float)($r['pay_now'] ?? $rem), 2, '.', '')) ?>" inputmode="decimal" dir="ltr" aria-label="סכום לתשלום"></td>
+  <td data-l="במס&quot;ב"><input type="checkbox" name="mv[<?= $id ?>]" value="1"<?= $r['masav'] ? ' checked' : '' ?> aria-label="לתשלום במס&quot;ב"></td>
+  <td data-l="פרטי בנק"><?= $bk ? e($r['bank'] . '-' . $r['branch'] . '-' . $r['account']) : '<span class="pay-miss">חסרים</span>' ?></td>
+  <td class="act" data-l="פעולות"><div class="pacts"><button type="button" class="payb" data-id="<?= $id ?>" data-act="pay">רישום תשלום</button> <button type="button" class="sec payb" data-id="<?= $id ?>" data-act="payfull" data-confirm="לרשום את החשבונית כשולמה במלואה ולהעביר להוצאות?">שולם במלואו</button>
     <a class="btn sec" href="<?= $self ?>?edit=<?= $id ?>#pform">עריכה</a> <button type="button" class="dg payb" data-id="<?= $id ?>" data-act="del" data-confirm="למחוק את החשבונית?">מחיקה</button></div></td></tr>
 <?php endforeach; ?></table></form>
 <form method="post" id="payact" class="inl"><?= csrf_field() ?><input type="hidden" name="act" value=""><input type="hidden" name="id" value=""><input type="hidden" name="amount" value=""></form>
