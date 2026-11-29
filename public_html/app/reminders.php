@@ -14,7 +14,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   }
 }
 rem_lazy();
-$rows = db()->query("SELECT r.*, f.name fname, u.display_name who FROM reminders r JOIN families f ON f.id = r.family_id LEFT JOIN users u ON u.id = r.user_id WHERE r.status = 'active' ORDER BY r.next_at, r.id")->fetchAll();
+$rows = db()->query("SELECT r.*, f.name fname, st.name sname, u.display_name who FROM reminders r LEFT JOIN families f ON f.id = r.family_id LEFT JOIN students st ON st.id = r.student_id LEFT JOIN users u ON u.id = r.user_id WHERE r.status = 'active' ORDER BY r.next_at, r.id")->fetchAll();
 $today = date('Y-m-d');
 page_head('תזכורות');
 ?>
@@ -23,7 +23,7 @@ page_head('תזכורות');
 <p class="mu">תזכורות נוצרות בתיק הגבייה של כל משפחה (אזור "תזכורות"). המייל נשלח בבוקר היום שנקבע, אל מי שיצר את התזכורת.</p>
 <?php foreach ($rows as $r): $late = $r['next_at'] !== null && $r['next_at'] < $today; ?>
   <div class="rem<?= $r['last_err'] !== '' ? ' rx' : '' ?>">
-    <div class="rt"><span class="rb" aria-hidden="true">!!</span><a href="family.php?id=<?= (int)$r['family_id'] ?>&amp;open=rem"><b>משפחת <?= e($r['fname']) ?></b></a><span><?= e($r['title']) ?></span><span class="rw"><?= e(rem_when($r)) ?></span></div>
+    <div class="rt"><span class="rb" aria-hidden="true">!!</span><?php if ((int)$r['family_id'] > 0): ?><a href="family.php?id=<?= (int)$r['family_id'] ?>&amp;open=rem"><b>משפחת <?= e($r['fname']) ?></b></a><?php else: ?><a href="student.php?id=<?= (int)($r['student_id'] ?? 0) ?>&amp;open=rem"><b><?= e((string)($r['sname'] ?? 'תלמידה')) ?></b></a><?php endif; ?><span><?= e($r['title']) ?></span><span class="rw"><?= e(rem_when($r)) ?></span></div>
     <?php if ($r['body'] !== ''): ?><p class="rbd"><?= nl2br(e($r['body'])) ?></p><?php endif; ?>
     <div class="rm"><span>הבאה: <b><?= e(date_out($r['next_at'])) ?></b><?= $late ? ' (באיחור)' : ($r['next_at'] === $today ? ' (היום)' : '') ?></span><span><?= rem_has_rcpt() && trim((string)($r['rcpt'] ?? '')) !== '' ? 'נשלחת אל: ' . e(rem_rcpt_names($r)) . ' · ' : '' ?>נוצרה ע"י <?= e((string)$r['who']) ?><?= (int)$r['user_id'] === (int)$u['id'] ? ' (את)' : '' ?></span>
       <?php if ($r['last_err'] !== ''): ?><span class="er">⚠ לא נשלחה: <?= e($r['last_err']) ?></span><?php endif; ?></div>

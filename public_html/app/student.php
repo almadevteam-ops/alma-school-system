@@ -28,6 +28,10 @@ $snapStr = (string)($_POST['_snap'] ?? '');
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   csrf_check();
   $act = (string)($_POST['act'] ?? 'save');
+  if (in_array($act, ['rem_add', 'rem_off', 'rem_now'], true)) {   // תזכורות: אותו רכיב כמו בתיק הגבייה
+    require_role(COLLECTION_ROLES); if (!$row) fail_page(404, 'התלמידה לא נמצאה.');
+    rem_handle_post($u, !empty($row['family_id']) ? (int)$row['family_id'] : null, $id, 'student.php?id=' . $id);
+  }
   if ($act === 'archive') {
     require_role(['admin', 'secretary']);
     if (!$row || empty($_POST['ok'])) fail_page(400, 'נדרש אישור להעברה לארכיון.');
@@ -278,6 +282,8 @@ page_head($row ? $row['name'] : 'תלמידה חדשה');
   <?php else: ?><form method="post" action="family.php" class="inl"><?= csrf_field() ?><input type="hidden" name="act" value="create"><input type="hidden" name="student_id" value="<?= (int)$id ?>"><button class="sec">פתיחת תיק גבייה</button></form>
   <?php endif; ?>
 <?php sec_close(); ?>
+<?php if (!rem_has_student()): ?><p class="aptn">כדי להפעיל תזכורות בכרטיס התלמידה יש להריץ "עדכון מסד נתונים".</p>
+<?php else: rem_section($u, $fid ? (int)$fid : null, $id, $id, 'תזכורת גבייה – ' . $row['name'], 'להתקשר להורים של ' . $row['name'] . ' ולשאול מה עם התשלום.', 'להזכיר או להתקשר'); endif; ?>
 <?php endif; ?>
 <?php if ($id && can_edit() && docs_ready() && ($dgt = doc_templates())): $dgh = doc_history($id); $dgm = $_SESSION['docmsg'] ?? null; unset($_SESSION['docmsg']); $dgy = doc_year_start();
   sec_open('docgen', 'הפקת מסמכים (אישור לימודים ועוד)', count($dgh) ? count($dgh) . ' מסמכים בהיסטוריה' : 'אישור לימודים בלחיצה', '✎', $dgm ? ['docgen'] : []); ?>
