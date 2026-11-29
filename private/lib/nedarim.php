@@ -39,6 +39,8 @@ function nedarim_time(string $s): ?string {
   if (preg_match('~(\d{1,2})/(\d{1,2})/(\d{4})(?:\s+(\d{1,2}):(\d{2}))?~', $s, $m)) return sprintf('%04d-%02d-%02d %02d:%02d:00', $m[3], $m[2], $m[1], $m[4] ?? 0, $m[5] ?? 0);
   $t = strtotime($s); return $t ? date('Y-m-d H:i:s', $t) : null;
 }
+/** משיכת היסטוריית עסקאות רק מתאריך זה והלאה (תחילת שנת הלימודים). */
+const NEDARIM_FROM = '2026-09-01';
 /** משיכת עסקאות חדשות (עד $pages עמודים של 500). מחזיר [חדשות, סה"כ שנקראו, הודעה]. */
 function nedarim_pull(int $pages = 4): array {
   $pdo = db(); $last = (int)setting_get('nedarim_last_tid', '0'); $new = 0; $seen = 0;
@@ -49,8 +51,9 @@ function nedarim_pull(int $pages = 4): array {
     $rows = nedarim_rows((array)$j); if (!$rows) break;
     foreach ($rows as $r) {
       $tid = (int)($r['TransactionId'] ?? 0); if ($tid <= 0) continue; $seen++; if ($tid > $last) $last = $tid;
-      $z = trim((string)($r['Zeout'] ?? ''));
-      $ins->execute([$tid, nedarim_time((string)($r['TransactionTime'] ?? '')), mb_substr(trim((string)($r['ClientName'] ?? '')), 0, 150), mb_substr(trim((string)($r['Phone'] ?? '')), 0, 40), $z !== '' ? enc_text($z, 'nedarim.zeout') : null,
+      $z = trim((string)($r['Zeout'] ?? '')); $tt = nedarim_time((string)($r['TransactionTime'] ?? ''));
+      if ($tt !== null && $tt !== '' && substr((string)$tt, 0, 10) < NEDARIM_FROM) continue;   // לפני תחילת השנה: לא נשמר
+      $ins->execute([$tid, $tt, mb_substr(trim((string)($r['ClientName'] ?? '')), 0, 150), mb_substr(trim((string)($r['Phone'] ?? '')), 0, 40), $z !== '' ? enc_text($z, 'nedarim.zeout') : null,
         (float)($r['Amount'] ?? 0), (int)($r['Currency'] ?? 1), ($r['KevaId'] ?? '') !== '' ? (int)$r['KevaId'] : null, mb_substr((string)($r['TransactionType'] ?? ''), 0, 40), mb_substr((string)($r['LastNum'] ?? ''), 0, 8), mb_substr(trim((string)($r['Comments'] ?? '')), 0, 300), now()]);
       $new += $ins->rowCount();
     }
@@ -72,12 +75,16 @@ function nedarim_pull_keva(): array {
     [$ok, $j, $msg] = nedarim_call($act, [], $page, $isGet);
     if (!$ok) { $errs[] = ($kind === 'card' ? 'אשראי' : 'בנקאית') . ': ' . $msg; continue; }
     $rows0 = nedarim_rows((array)$j); if ($rows0) setting_set('nedarim_keys_' . $kind, implode(',', array_slice(array_keys((array)$rows0[0]), 0, 40)), 'system');
+    $seen = [];
     foreach ($rows0 as $r) {
       $kid = (int)($r['DT_RowId'] ?? $r['KevaId'] ?? $r['ID'] ?? 0); if ($kid <= 0) continue;
+      if ($kind === 'bank' && (string)($r['IsActive'] ?? '1') === '0') continue;                       // רק הוראות פעילות
+      if (isset($r['KevaStatus']) && (string)$r['KevaStatus'] !== '1') continue;
+      $seen[] = $kid;
       $name = $txt($r['2'] ?? $r['ClientName'] ?? '', 150); $phone = $txt($r['Phone'] ?? '', 80); $mail = $txt($r['Mail'] ?? '', 150); $z = trim((string)($r['Zeout'] ?? ''));
       $amt = (float)preg_replace('/[^\d.]/', '', (string)($kind === 'card' ? ($r['4'] ?? $r['Amount'] ?? '0') : ($r['6'] ?? $r['Amount'] ?? '0')));
       $next = $txt($kind === 'card' ? ($r['9'] ?? $r['NextDate'] ?? '') : ($r['4'] ?? ''), 20);
-      $act1 = $kind === 'bank' ? ((string)($r['IsActive'] ?? '1') === '0' ? 0 : 1) : 1;
+      $act1 = 1;
       $get->execute([$kind, $kid]); $ex = $get->fetch(); $fam = $ex && $ex['family_id'] !== null ? (int)$ex['family_id'] : null; $by = $ex ? (string)$ex['link_by'] : '';
       if ($fam === null && $by !== 'none') {
         $m = income_match(['donor' => $name, 'note' => '', 'idn' => preg_replace('/\D/', '', $z), 'phone' => $phone, 'email' => strtolower($mail)], $idx);
@@ -86,6 +93,9 @@ function nedarim_pull_keva(): array {
       $up->execute([$kind, $kid, $name, $phone, $mail, $z !== '' ? enc_text($z, 'nedarim.zeout') : null, $amt, $next, $kind === 'card' ? $txt($r['11'] ?? $r['LastNum'] ?? '', 8) : '', $kind === 'bank' ? $txt($r['3'] ?? '', 160) : '', $act1, $kind === 'card' ? $txt($r['10'] ?? $r['ErrorText'] ?? '', 200) : '', $fam, $by, now()]);
       $n++;
     }
+    // הוראה ששמורה אצלנו ואינה עוד ברשימת הפעילות בנדרים פלוס (הוקפאה/נמחקה/הסתיימה) מסומנת כלא פעילה
+    if ($seen) { $in = implode(',', array_map('intval', $seen)); $pdo->exec("UPDATE nedarim_keva SET active = 0 WHERE kind = " . $pdo->quote($kind) . " AND keva_id NOT IN ($in)"); }
+    elseif ($rows0 === []) $pdo->exec("UPDATE nedarim_keva SET active = 0 WHERE kind = " . $pdo->quote($kind));
   }
   setting_set('nedarim_last_keva', now(), 'system');
   return [$n, $linked, implode(' · ', $errs)];

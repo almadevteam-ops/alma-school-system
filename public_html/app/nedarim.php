@@ -55,7 +55,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   }
 }
 $ready = nedarim_ready(); $cnt = 0; $rows = [];
-try { $cnt = (int)db()->query('SELECT COUNT(*) FROM nedarim_tx')->fetchColumn(); $rows = db()->query('SELECT * FROM nedarim_tx ORDER BY tid DESC LIMIT 100')->fetchAll(); $tbl = true; } catch (Throwable $t) { $tbl = false; }
+try { $cnt = (int)db()->query('SELECT COUNT(*) FROM nedarim_tx WHERE tx_time >= \'2026-09-01\' OR tx_time IS NULL')->fetchColumn(); $rows = db()->query('SELECT * FROM nedarim_tx WHERE tx_time >= \'2026-09-01\' OR tx_time IS NULL ORDER BY tid DESC LIMIT 100')->fetchAll(); $tbl = true; } catch (Throwable $t) { $tbl = false; }
 page_head('נדרים פלוס');
 ?>
 <h1>נדרים פלוס</h1>
@@ -76,7 +76,7 @@ page_head('נדרים פלוס');
 <button>שמירה</button></form>
 <p class="mu">כתובת האישור בכל בקשה נוצרת אוטומטית, בצורה: <code><?= e(nedarim_cb_url('TOKEN')) ?></code></p></div><?php endif; ?>
 <?php if ($ready && $tbl): ?>
-<?php $kv = []; $fams = []; try { $kv = db()->query('SELECT k.*, f.name fname FROM nedarim_keva k LEFT JOIN families f ON f.id = k.family_id ORDER BY (k.family_id IS NULL) DESC, k.active DESC, k.client_name')->fetchAll(); $fams = db()->query('SELECT id, name FROM families ORDER BY name')->fetchAll(); } catch (Throwable $t) {}
+<?php $kv = []; $fams = []; try { $kv = db()->query('SELECT k.*, f.name fname FROM nedarim_keva k LEFT JOIN families f ON f.id = k.family_id WHERE k.active = 1 ORDER BY (k.family_id IS NULL) DESC, k.active DESC, k.client_name')->fetchAll(); $fams = db()->query('SELECT id, name FROM families ORDER BY name')->fetchAll(); } catch (Throwable $t) {}
   $perFam = []; foreach ($kv as $r) if ($r['family_id']) if ($r['active']) $perFam[(int)$r['family_id']] = ($perFam[(int)$r['family_id']] ?? 0) + 1;
   $need = []; if ($kv) { $ids = array_values(array_unique(array_filter(array_map(fn($r) => (int)$r['family_id'], $kv)))); $need = $ids ? collection_data($ids) : []; } ?>
 <div class="card"><h2>הוראות קבע (אשראי ובנקאיות)</h2>
