@@ -38,13 +38,12 @@ page_head('דשבורד גבייה');
 ?>
 <h1>דשבורד גבייה <span class="mu">(שכר לימוד לאחר הנחות)</span></h1>
 <p class="subnav"><a class="btn sec" href="collection.php">‹ לגבייה</a> <a class="btn sec" href="monthly.php">סיכום חודשי</a></p>
-<form class="bar auto dashf" method="get" action="dashboard.php">
-  <fieldset class="mpick"><legend>חודשים בדשבורד (אפשר לסמן כמה שרוצים)</legend>
-  <?php foreach (SCHOOL_MONTHS as $m => $nm) echo '<label class="chk"><input type="checkbox" name="m[]" value="' . $m . '"' . (in_array($m, $pick, true) ? ' checked' : '') . '> ' . e($nm) . ($m === $cur ? ' <span class="mu">(עכשיו)</span>' : '') . '</label>'; ?>
-  </fieldset>
-  <button>הצגה</button>
+<form class="dashf" method="get" action="dashboard.php">
+  <div class="dh"><div><b>חודשים בדשבורד</b><span class="mu"> · אפשר לסמן כמה שרוצים</span></div>
+    <div class="presets"><?php foreach ($presets as $l => $ms) echo '<a class="pre' . ($ms === $pick ? ' hot' : '') . '" href="' . e($q($ms)) . '">' . e($l) . '</a>'; ?></div></div>
+  <div class="mchips"><?php foreach (SCHOOL_MONTHS as $m => $nm) echo '<label class="mchip' . ($m === $cur ? ' cur' : '') . '"><input type="checkbox" name="m[]" value="' . $m . '"' . (in_array($m, $pick, true) ? ' checked' : '') . '><span>' . e($nm) . '</span></label>'; ?></div>
+  <div class="dact"><button>הצגה</button><button type="button" class="sec" data-mset="all">סימון הכול</button><button type="button" class="sec" data-mset="none">ניקוי</button><span class="mu"><i class="cdot" aria-hidden="true"></i> החודש הנוכחי</span></div>
 </form>
-<p class="presets"><?php foreach ($presets as $l => $ms) echo '<a class="btn sec' . ($ms === $pick ? ' hot' : '') . '" href="' . e($q($ms)) . '">' . e($l) . '</a> '; ?></p>
 <h2>סך הכול: <?= e($gl) ?></h2>
 <div class="tiles">
   <div class="tile"><span class="mu">צפוי</span><b><?= e(money($T['ex'])) ?></b></div>

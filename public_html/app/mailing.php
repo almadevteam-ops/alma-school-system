@@ -98,21 +98,21 @@ if ($M):
 <h1>דיוור להורים</h1>
 <?php if ($msg) echo '<p class="ok">' . e($msg) . '</p>'; if ($err) echo '<p class="er">' . e($err) . '</p>'; ?>
 <form method="post" class="fg mailform" id="mailform" data-url="mailing.php?pv=1"><?= csrf_field() ?>
-  <fieldset><legend>למי לשלוח</legend>
-    <p class="mu">בלי לסמן כלום – נשלח לכל ההורים. אפשר לסמן שכבה שלמה או כיתות מסוימות. הכתובת נלקחת משדה "אימייל" בכרטיס התלמידה; אחיות עם אותה כתובת מקבלות הודעה אחת.</p>
+  <div class="mfs">
+    <div class="mh"><b>למי לשלוח</b><p class="mu">בלי לסמן כלום – נשלח לכל ההורים. אפשר לסמן שכבה שלמה או כיתות מסוימות. הכתובת נלקחת משדה "אימייל" בכרטיס התלמידה; אחיות עם אותה כתובת מקבלות הודעה אחת.</p></div>
     <?php foreach (MAIL_GRADES as $gr): ?>
-      <div class="chkrow"><label class="chk"><input type="checkbox" name="g[]" value="<?= e($gr) ?>"<?= in_array($gr, $pg, true) ? ' checked' : '' ?>> <b>שכבה <?= e($gr) ?></b></label>
-      <?php foreach (array_keys($cls[$gr] ?? []) as $cl) if ($cl !== $gr): ?><label class="chk"><input type="checkbox" name="c[]" value="<?= e($cl) ?>"<?= in_array($cl, $pc, true) ? ' checked' : '' ?>> <?= e($cl) ?> <span class="mu">(<?= (int)$cls[$gr][$cl] ?>)</span></label><?php endif; ?>
-      <?php if (!empty($cls[$gr][$gr])) echo '<span class="mu">' . (int)$cls[$gr][$gr] . ' בלי כיתה מפורטת</span>'; ?></div>
+      <div class="grow"><label class="rpill gp"><input type="checkbox" name="g[]" value="<?= e($gr) ?>"<?= in_array($gr, $pg, true) ? ' checked' : '' ?>><span>שכבה <?= e($gr) ?></span></label>
+        <div class="gcls"><?php foreach (array_keys($cls[$gr] ?? []) as $cl) if ($cl !== $gr): ?><label class="rpill"><input type="checkbox" name="c[]" value="<?= e($cl) ?>"<?= in_array($cl, $pc, true) ? ' checked' : '' ?>><span><?= e($cl) ?> <small>(<?= (int)$cls[$gr][$cl] ?>)</small></span></label><?php endif; ?>
+        <?php if (!empty($cls[$gr][$gr])) echo '<span class="mu gnote">' . (int)$cls[$gr][$gr] . ' בלי כיתה מפורטת</span>'; ?></div></div>
     <?php endforeach; ?>
-    <label>מצב גבייה<select name="debt"><?php foreach (['all' => 'כולם', 'debt' => 'רק עם חוב (תזכורת תשלום)', 'clear' => 'רק בלי חוב'] as $k => $v) echo '<option value="' . $k . '"' . (($_POST['debt'] ?? 'all') === $k ? ' selected' : '') . '>' . e($v) . '</option>'; ?></select></label>
+    <div class="mrow"><label>מצב גבייה<select name="debt"><?php foreach (['all' => 'כולם', 'debt' => 'רק עם חוב (תזכורת תשלום)', 'clear' => 'רק בלי חוב'] as $k => $v) echo '<option value="' . $k . '"' . (($_POST['debt'] ?? 'all') === $k ? ' selected' : '') . '>' . e($v) . '</option>'; ?></select></label></div>
     <p class="mailn" id="mailn" aria-live="polite"></p>
-  </fieldset>
+  </div>
   <label>נושא<input name="subject" maxlength="200" value="<?= e((string)($_POST['subject'] ?? '')) ?>" required></label>
   <label>תוכן ההודעה<textarea name="body" rows="10" maxlength="20000" required><?= e((string)($_POST['body'] ?? '')) ?></textarea></label>
   <p class="mu">אפשר לשלב בתוך הנושא או התוכן: <b>{שם}</b> – שם התלמידה, <b>{חוב}</b> – החוב הנוכחי של התיק (למשל "450 ₪").</p>
   <div class="bar"><label>מייל לבדיקה<input name="to" type="email" dir="ltr" value="<?= e((string)($_POST['to'] ?? '')) ?>" placeholder="your@email.com"></label><button name="act" value="test" class="btn sec" formnovalidate>שליחת בדיקה אליי</button></div>
-  <label class="chk"><input type="checkbox" name="ok" value="1"> אני מאשרת שליחה לכל הנמענים שנבחרו</label>
+  <label class="chk okrow"><input type="checkbox" name="ok" value="1"> אני מאשרת שליחה לכל הנמענים שנבחרו</label>
   <div class="acts"><button name="act" value="create" class="btn">יצירת דיוור והתחלת שליחה</button></div>
 </form>
 <?php sec_open('hist', 'דיוורים קודמים', count($hist) . ' אחרונים', '☰', $hist ? ['hist'] : []); ?>

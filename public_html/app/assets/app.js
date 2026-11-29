@@ -1140,3 +1140,11 @@
   setInterval(tick, 40000);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) tick(); });
 })();
+
+// דשבורד גבייה: סימון הכול / ניקוי של בחירת החודשים.
+document.addEventListener('click', function (e) {
+  var b = e.target.closest ? e.target.closest('[data-mset]') : null; if (!b) return;
+  var on = b.getAttribute('data-mset') === 'all';
+  var f = b.closest('form'); if (!f) return;
+  f.querySelectorAll('.mchip input').forEach(function (c) { c.checked = on; });
+});

@@ -129,7 +129,7 @@ page_head('מסמכים');
 
 <form method="post" class="card docf" id="gen"><?= csrf_field() ?>
   <h2>הפקה ושליחה</h2>
-  <div class="fg">
+  <div class="dgrid">
     <label>מסמך<select name="tid" required><?php foreach ($tpls as $t) echo '<option value="' . (int)$t['id'] . '">' . e($t['name']) . '</option>'; ?></select></label>
     <label>שנת לימודים<select name="year"><?php foreach ($years() as $y) echo '<option value="' . $y . '"' . ($y === doc_year_start() ? ' selected' : '') . '>' . doc_heb_year($y) . ' (' . $y . '-' . ($y + 1) . ')</option>'; ?></select></label>
     <label>עבור<select name="aud" required>
@@ -138,14 +138,23 @@ page_head('מסמכים');
       <optgroup label="כיתה"><?php foreach ($classes as $c) echo '<option value="c:' . e($c['grade']) . '|' . e($c['cls']) . '">כיתה ' . e(class_label((string)$c['grade'], (string)$c['cls'])) . ' (' . (int)$c['n'] . ')</option>'; ?></optgroup>
       <optgroup label="תלמידה בודדת"><?php foreach ($studs as $s) echo '<option value="s:' . (int)$s['id'] . '">' . e($s['name']) . ' – ' . e(class_label((string)$s['grade'], (string)$s['cls'])) . ($s['email'] !== '' ? ' (' . e($s['email']) . ')' : ' (אין מייל שמור)') . '</option>'; ?></optgroup>
     </select></label>
-    <label>מייל אחר לשליחה (לתלמידה בודדת בלבד; אם ריק – נשלח לכתובת השמורה בכרטיס שלה)<input type="email" name="email" maxlength="150" dir="ltr"></label>
-    <label>טלפון לוואטסאפ (לתלמידה בודדת; אם ריק – טלפון האב או האם מהכרטיס)<input name="wa_phone" maxlength="20" dir="ltr" inputmode="tel" placeholder="050-1234567"></label>
+  </div>
+  <div class="dsub"><b>לתלמידה בודדת בלבד</b><span class="mu"> · לא חובה</span>
+    <div class="dgrid two">
+      <label>מייל אחר לשליחה<input type="email" name="email" maxlength="150" dir="ltr" placeholder="name@example.com"><small class="mu">אם ריק, נשלח לכתובת השמורה בכרטיס שלה</small></label>
+      <label>טלפון לוואטסאפ<input name="wa_phone" maxlength="20" dir="ltr" inputmode="tel" placeholder="050-1234567"><small class="mu">אם ריק, טלפון האב או האם מהכרטיס</small></label>
+    </div>
   </div>
   <details><summary>נוסח המייל (אופציונלי)</summary>
     <label>נושא<input name="subject" maxlength="190" placeholder="ברירת מחדל: שם המסמך – שם התלמידה"></label>
     <label>תוכן<textarea name="msg" rows="4" placeholder="ברירת מחדל: מצורף {שם המסמך} עבור שם התלמידה. אפשר להשתמש ב-{שם}, {כיתה}, {שנה_עברית}"></textarea></label>
   </details>
-  <p class="bar"><button name="act" value="view" class="sec" formtarget="_blank">תצוגה מקדימה (כל הבחירה)</button> <button name="act" value="dlpdf" class="sec">הורדת PDF אחד</button> <button name="act" value="dl" class="sec">הורדה (ZIP – קובץ לכל תלמידה)</button> <button name="act" value="recips" class="sec">בדיקת נמענים</button> <button name="act" value="wa" class="wa" formtarget="_blank" formnovalidate>שליחה בוואטסאפ (תלמידה בודדת)</button> <button name="act" value="send" data-confirm="לשלוח את המסמך במייל לכל התלמידות שנבחרו, לכתובת השמורה בכרטיס של כל אחת?">שליחה במייל לכתובות שבמערכת</button></p>
+  <div class="dacts">
+    <div class="dg1"><span class="mu">תצוגה והורדה</span>
+      <div class="row"><button name="act" value="view" class="sec" formtarget="_blank">תצוגה מקדימה (כל הבחירה)</button> <button name="act" value="dlpdf" class="sec">הורדת PDF אחד</button> <button name="act" value="dl" class="sec">הורדה (ZIP – קובץ לכל תלמידה)</button> <button name="act" value="recips" class="sec">בדיקת נמענים</button></div></div>
+    <div class="dg1"><span class="mu">שליחה</span>
+      <div class="row"><button name="act" value="send" data-confirm="לשלוח את המסמך במייל לכל התלמידות שנבחרו, לכתובת השמורה בכרטיס של כל אחת?">שליחה במייל לכתובות שבמערכת</button> <button name="act" value="wa" class="wa" formtarget="_blank" formnovalidate>שליחה בוואטסאפ (תלמידה בודדת)</button></div></div>
+  </div>
   <p class="mu">התצוגה המקדימה וה-PDF האחד כוללים עמוד לכל תלמידה בבחירה. השליחה במייל (לכיתה / שכבה / כולן) שולחת לכל תלמידה מסמך משלה לכתובת השמורה בכרטיס שלה, ויוצאת ברקע. תלמידות בלי כתובת מדולגות ומוצגות ברשימה, ואפשר לבדוק מראש מי מקבלת ומי חסרה דרך "בדיקת נמענים".</p>
 </form>
 <?php if (is_array($recips)): $noem = array_filter($recips, fn($r) => !filter_var(trim((string)$r['email']), FILTER_VALIDATE_EMAIL)); ?>
