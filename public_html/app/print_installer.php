@@ -1,7 +1,8 @@
 <?php
 // הורדת קובץ התקנה לסוכן ההדפסה, עם המפתח שנוצר זה עתה. נגיש למנהלת בלבד, והמפתח חייב להתאים למפתח הפעיל.
 require __DIR__ . '/../../private/lib/bootstrap.php';
-$u = require_role(['admin']);
+$u = require_role(['admin', 'secretary']);
+if (!print_can_manage($u)) redirect('print.php');
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') redirect('print_admin.php');
 csrf_check();
 $key = (string)($_POST['key'] ?? '');

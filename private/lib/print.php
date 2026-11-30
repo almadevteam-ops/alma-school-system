@@ -103,11 +103,13 @@ function print_housekeeping(): void {
   }
 }
 
+/** האם המשתמשת רשאית לנהל תחנות, מדפסות ומכסות: מנהלת תמיד; מזכירה כל עוד המנהלת לא כיבתה את ההרשאה. */
+function print_can_manage(?array $u = null): bool { $u = $u ?? user(); if (!$u) return false; return $u['role'] === 'admin' || ($u['role'] === 'secretary' && setting_get('print_sec_admin', '1') === '1'); }
 /** לשוניות אזור "הדפסות": שליחה, כרטיסי מורות ודשבורדים (מנהלת ומזכירות), וניהול (מנהלת בלבד). */
 function print_tabs(string $cur): void {
   $u = user(); if (!$u || !in_array($u['role'], ['admin', 'secretary'], true)) return;
   $tabs = ['print.php' => 'שליחה להדפסה', 'print_teachers.php' => 'כרטיסי מורות', 'print_dash.php' => 'דשבורדים חודשיים', 'print_log.php' => 'כל ההדפסות'];
-  if ($u['role'] === 'admin') $tabs['print_admin.php'] = 'מדפסת, מכסות ויומן';
+  if (print_can_manage($u)) $tabs['print_admin.php'] = 'מדפסת, מכסות ויומן';
   echo '<nav class="prtabs" aria-label="הדפסות">';
   foreach ($tabs as $f => $l) echo '<a href="' . $f . '"' . ($f === $cur ? ' class="on" aria-current="page"' : '') . '>' . e($l) . '</a>';
   echo '</nav>';

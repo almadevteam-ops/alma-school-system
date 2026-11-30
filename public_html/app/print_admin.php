@@ -1,12 +1,16 @@
 <?php
 require __DIR__ . '/../../private/lib/bootstrap.php';
-$u = require_role(['admin']);
+$u = require_role(['admin', 'secretary']);
+if (!print_can_manage($u)) redirect('print.php');
 $msg = ''; $err = ''; $newKey = ''; $newSid = 0; $newName = '';
 if (!print_ready()) { page_head('ניהול הדפסה'); echo '<h1>ניהול הדפסה</h1><p class="aptn">כדי להפעיל הדפסה יש להריץ "עדכון מסד נתונים" (תחזוקה).</p>'; page_foot(); exit; }
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   csrf_check(); $act = (string)($_POST['act'] ?? '');
   $sid = (int)($_POST['sid'] ?? 0); $stn = $sid ? print_station_get($sid) : null;
-  if ($act === 'st_add') {
+  if ($act === 'secflag' && $u['role'] === 'admin') {
+    setting_set('print_sec_admin', isset($_POST['on']) ? '1' : '0', (string)$u['username']); audit('print_sec_admin', 'print', '', isset($_POST['on']) ? 'הופעלה הרשאת ניהול הדפסות למזכירות' : 'כובתה הרשאת ניהול הדפסות למזכירות');
+    $msg = isset($_POST['on']) ? 'המזכירות יכולות לנהל תחנות, מדפסות ומכסות.' : 'ההרשאה למזכירות כובתה. הן ימשיכו לראות כרטיסים, דשבורדים ויומן.';
+  } elseif ($act === 'st_add') {
     $nm = mb_substr(trim((string)($_POST['name'] ?? '')), 0, 80); $own = (int)($_POST['owner'] ?? 0) ?: null;
     if ($nm === '') $err = 'צריך לתת שם לתחנה (למשל שם המזכירה).';
     else {
@@ -52,6 +56,10 @@ page_head('הדפסות');
 <h1>הדפסות</h1>
 <?php print_tabs('print_admin.php'); ?>
 <?php if ($msg) echo '<p class="ok">' . e($msg) . '</p>'; if ($err) echo '<p class="er">' . e($err) . '</p>'; ?>
+<?php if ($u['role'] === 'admin'): ?>
+<form method="post" class="card bar"><?= csrf_field() ?><input type="hidden" name="act" value="secflag">
+  <label class="chk"><input type="checkbox" name="on" value="1"<?= setting_get('print_sec_admin', '1') === '1' ? ' checked' : '' ?>> המזכירות יכולות לנהל תחנות, מדפסות ומכסות (רק את זה רואה המנהלת)</label><button class="sec">שמירה</button></form>
+<?php endif; ?>
 <h2>תחנות הדפסה</h2>
 <p class="mu">תחנה היא מחשב בבית הספר שמחובר למדפסת. לכל מזכירה אפשר להגדיר תחנה משלה: ההדפסות שהיא שולחת (גם מכרטיס מורה) יוצאות רק במחשב שלה. הדפסות של מורות ושל מי שאין לה תחנה יוצאות בתחנת ברירת המחדל.</p>
 <?php if ($newKey !== ''): ?>
