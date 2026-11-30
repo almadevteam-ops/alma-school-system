@@ -50,12 +50,13 @@ page_head('הדפסות');
   <h2>תחנת ההדפסה (המחשב בבית הספר)</h2>
   <p><?= $age === null ? '<span class="er">עדיין לא התחברה.</span>' : ($age < 300 ? '<span class="ok">מחוברת (פנתה לפני ' . (int)$age . ' שניות)</span>' : '<span class="er">לא מחוברת: הפנייה האחרונה לפני ' . (int)round($age / 60) . ' דקות.</span>') ?></p>
   <?php if ($newKey !== ''): ?>
-    <p>המפתח לסוכן (מוצג פעם אחת, העתיקי אותו עכשיו לקובץ ההגדרות של הסוכן):</p>
-    <p><code class="key" dir="ltr"><?= e($newKey) ?></code></p>
-    <p>כתובת השרת לסוכן: <code dir="ltr"><?= e($base) ?></code></p>
+    <p class="ok"><b>המפתח נוצר.</b> הדרך הקלה: הורידי את קובץ ההתקנה והריצי אותו במחשב שהמדפסת מחוברת אליו (לחיצה כפולה). הוא מוריד ומתקין הכול לבד, כולל המפתח.</p>
+    <form method="post" action="print_installer.php" class="inl"><?= csrf_field() ?><input type="hidden" name="key" value="<?= e($newKey) ?>"><button>הורדת קובץ התקנה (install-alma-print.bat)</button></form>
+    <p class="mu">אם Windows שואל "להפעיל בכל זאת?" מאשרים. אחרי ההתקנה אפשר למחוק את הקובץ.</p>
+    <details><summary>התקנה ידנית (לא נדרש)</summary><p>המפתח (מוצג פעם אחת): <code class="key" dir="ltr"><?= e($newKey) ?></code></p><p>כתובת השרת לסוכן: <code dir="ltr"><?= e($base) ?></code></p></details>
   <?php endif; ?>
   <form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="act" value="newkey"><button class="sec">יצירת מפתח חדש לסוכן</button></form>
-  <p class="mu">ההתקנה במחשב בבית הספר: התיקייה <bdi dir="ltr">tools/print-agent</bdi> במאגר הקוד (יש בה הוראות בעברית). יצירת מפתח חדש מנתקת את הסוכן הקודם עד שמעדכנים בו את המפתח.</p>
+  <p class="mu">ההתקנה במחשב בבית הספר: יוצרים מפתח, מורידים את קובץ ההתקנה ומריצים אותו. יצירת מפתח חדש מנתקת את הסוכן הקודם עד שמעדכנים בו את המפתח.</p>
 </div>
 <form method="post" class="card"><?= csrf_field() ?><input type="hidden" name="act" value="quota">
   <h2>מכסת עמודים חודשית</h2>

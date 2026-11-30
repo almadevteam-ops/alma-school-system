@@ -1,4 +1,4 @@
-# סוכן ההדפסה של עלמא (Windows). רץ ברקע במחשב בבית הספר:
+﻿# סוכן ההדפסה של עלמא (Windows). רץ ברקע במחשב בבית הספר:
 # בודק כל כמה שניות אם יש במערכת עבודות הדפסה חדשות, מושך את ה-PDF ומדפיס אותו במדפסת באמצעות SumatraPDF.
 # הסוכן רק פונה אל המערכת (HTTPS יוצא). אין צורך לפתוח שום דבר ברשת בית הספר.
 param([string]$Config = (Join-Path $PSScriptRoot 'config.json'))
@@ -9,7 +9,12 @@ if (-not (Test-Path $Config)) { Write-Host "לא נמצא קובץ הגדרות:
 $cfg = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json
 $url = [string]$cfg.url; $key = [string]$cfg.key; $printer = [string]$cfg.printer; $sumatra = [string]$cfg.sumatra
 $poll = [int]$cfg.pollSeconds; if ($poll -lt 3) { $poll = 5 }
-if (-not $url -or -not $key) { Write-Host 'חסרים url או key בקובץ ההגדרות.'; exit 1 }
+if (-not $key -or $key -notmatch '^[0-9a-f]{20,}$') {   # אין מפתח תקין בקובץ: מבקשים אותו עכשיו ושומרים
+  $key = (Read-Host 'הדביקי כאן את המפתח מהאתר (הדפסות ← מדפסת, מכסות ויומן ← יצירת מפתח חדש) ולחצי Enter').Trim()
+  if ($key -notmatch '^[0-9a-f]{20,}$') { Write-Host 'המפתח לא נראה תקין. נסי שוב.'; exit 1 }
+  $cfg.key = $key; ($cfg | ConvertTo-Json) | Set-Content -Encoding UTF8 $Config
+}
+if (-not $url) { Write-Host 'חסר url בקובץ ההגדרות.'; exit 1 }
 if (-not (Test-Path $sumatra)) { Write-Host "SumatraPDF לא נמצא בנתיב: $sumatra"; exit 1 }
 
 $tmp = Join-Path $env:TEMP 'alma-print'

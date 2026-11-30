@@ -1,0 +1,18 @@
+<?php
+// הורדת קובץ התקנה לסוכן ההדפסה, עם המפתח שנוצר זה עתה. נגיש למנהלת בלבד, והמפתח חייב להתאים למפתח הפעיל.
+require __DIR__ . '/../../private/lib/bootstrap.php';
+$u = require_role(['admin']);
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') redirect('print_admin.php');
+csrf_check();
+$key = (string)($_POST['key'] ?? '');
+$hash = setting_get('print_agent_hash', '');
+if (!preg_match('/^[0-9a-f]{20,64}$/', $key) || $hash === '' || !hash_equals($hash, hash('sha256', $key))) fail_page(400, 'המפתח לא תקף. צרי מפתח חדש ונסי שוב.');
+$base = 'https://' . preg_replace('/[^A-Za-z0-9.\-:]/', '', (string)($_SERVER['HTTP_HOST'] ?? '')) . '/app/print_setup.php';
+$agentUrl = 'https://' . preg_replace('/[^A-Za-z0-9.\-:]/', '', (string)($_SERVER['HTTP_HOST'] ?? '')) . '/app/print_agent.php';
+audit('print_installer', 'print', '', 'הורד קובץ התקנה לסוכן ההדפסה');
+$bat = "@echo off\r\nchcp 65001 >nul\r\ntitle Alma print agent setup\r\n"
+  . "echo Installing the Alma print agent, please wait...\r\n"
+  . "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"\$key='$key'; \$setup='$base'; \$base='$agentUrl'; \$wc=New-Object Net.WebClient; \$wc.Encoding=[Text.Encoding]::UTF8; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Invoke-Expression (\$wc.DownloadString(\$setup+'?f=setup'))\"\r\n"
+  . "echo.\r\necho You can close this window and delete this file.\r\npause\r\n";
+header('Content-Type: application/octet-stream'); header('Content-Disposition: attachment; filename="install-alma-print.bat"'); header('Cache-Control: no-store'); header('Content-Length: ' . strlen($bat));
+echo $bat;
