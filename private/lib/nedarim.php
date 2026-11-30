@@ -108,8 +108,19 @@ function nedarim_receipt_link(string $kind, int $id): array {
   if (!$ok) return [null, $m !== '' ? $m : 'נדרים פלוס לא החזירה קישור לקבלה.'];
   $l = trim((string)($j['Message'] ?? ''));
   $h = strtolower((string)parse_url($l, PHP_URL_HOST));
-  if (!preg_match('~^https://~i', $l) || !$h || !preg_match('~(^|\.)(ezcount\.co\.il|matara\.pro)$~', $h)) return [null, $l !== '' ? mb_substr(strip_tags($l), 0, 160) : 'לא התקבל קישור לקבלה.'];
+  $local = str_starts_with((string)cfg('nedarim_url', ''), 'http://127.0.0.1') && str_starts_with($l, 'http://127.0.0.1');   // בדיקות מקומיות בלבד
+  if (!$local && (!preg_match('~^https://~i', $l) || !$h || !preg_match('~(^|\.)(ezcount\.co\.il|matara\.pro)$~', $h))) return [null, $l !== '' ? mb_substr(strip_tags($l), 0, 160) : 'לא התקבל קישור לקבלה.'];
   return [$l, ''];
+}
+/** מוריד את קובץ ה-PDF של הקבלה מהקישור (עד 8MB). מחזיר [תוכן|null, הודעת שגיאה]. */
+function nedarim_receipt_pdf(string $link): array {
+  $ch = curl_init($link); $buf = ''; $max = 8 * 1024 * 1024;
+  curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => false, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 3, CURLOPT_TIMEOUT => 25, CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP, CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP, CURLOPT_USERAGENT => 'AlmaSchool/1.0',
+    CURLOPT_WRITEFUNCTION => function ($c, $d) use (&$buf, $max) { $buf .= $d; return strlen($buf) > $max ? 0 : strlen($d); }]);
+  curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); $er = curl_error($ch); curl_close($ch);
+  if ($code !== 200 || $buf === '') return [null, 'הקבלה לא הורדה' . ($er !== '' ? ' (' . mb_substr($er, 0, 80) . ')' : ' (קוד ' . $code . ')') . '.'];
+  if (strncmp($buf, '%PDF', 4) !== 0) return [null, 'הקישור לא החזיר קובץ PDF.'];
+  return [$buf, ''];
 }
 /** הקבלות והתשלומים של תיק, מהחדש לישן (אשראי ומס"ב). */
 function nedarim_family_receipts(int $fid): array {

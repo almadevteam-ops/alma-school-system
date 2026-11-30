@@ -49,7 +49,7 @@ function pdf_pages(string $b): ?int {
 function pdf_encrypted(string $b): bool { return (bool)preg_match('/\/Encrypt\s+\d+\s+\d+\s+R|\/Encrypt\s*<</', $b); }
 
 /** שומרת עבודת הדפסה. מחזירה [id, '']  או [0, 'הודעת שגיאה']. */
-function print_submit(array $f, int $uid, int $copies, bool $duplex, string $paper): array {
+function print_submit(array $f, int $uid, int $copies, bool $duplex, string $paper, ?int $by = null): array {
   if (!print_ready()) return [0, 'צריך להריץ "עדכון מסד נתונים".'];
   if (($f['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) return [0, upload_error_text((int)($f['error'] ?? UPLOAD_ERR_NO_FILE))];
   if (!is_uploaded_file($f['tmp_name']) && !(defined('TESTING_UPLOADS') && TESTING_UPLOADS)) return [0, 'קובץ לא תקין.'];
@@ -72,8 +72,8 @@ function print_submit(array $f, int $uid, int $copies, bool $duplex, string $pap
   if (file_put_contents($path, enc_bytes($plain, 'print:' . $stored), LOCK_EX) === false) return [0, 'שמירת הקובץ נכשלה.'];
   @chmod($path, 0600);
   try {
-    db()->prepare('INSERT INTO print_jobs (user_id, orig_name, stored, size, pages, copies, duplex, paper, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
-      ->execute([$uid, clean_name((string)$f['name']), $stored, $size, $pages, $copies, $duplex ? 1 : 0, $paper, 'queued', now()]);
+    db()->prepare('INSERT INTO print_jobs (user_id, by_user_id, orig_name, stored, size, pages, copies, duplex, paper, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+      ->execute([$uid, ($by !== null && $by !== $uid) ? $by : null, clean_name((string)$f['name']), $stored, $size, $pages, $copies, $duplex ? 1 : 0, $paper, 'queued', now()]);
   } catch (Throwable $t) { @unlink($path); throw $t; }
   return [(int)db()->lastInsertId(), ''];
 }
@@ -103,12 +103,68 @@ function print_housekeeping(): void {
   }
 }
 
-/** לשוניות אזור "הדפסות": שליחה להדפסה, ולמנהלת גם ניהול (מדפסת, מכסות, יומן). */
+/** לשוניות אזור "הדפסות": שליחה, כרטיסי מורות ודשבורדים (מנהלת ומזכירות), וניהול (מנהלת בלבד). */
 function print_tabs(string $cur): void {
-  $u = user(); if (!$u || $u['role'] !== 'admin') return;
+  $u = user(); if (!$u || !in_array($u['role'], ['admin', 'secretary'], true)) return;
+  $tabs = ['print.php' => 'שליחה להדפסה', 'print_teachers.php' => 'כרטיסי מורות', 'print_dash.php' => 'דשבורדים חודשיים'];
+  if ($u['role'] === 'admin') $tabs['print_admin.php'] = 'מדפסת, מכסות ויומן';
   echo '<nav class="prtabs" aria-label="הדפסות">';
-  foreach (['print.php' => 'שליחה להדפסה', 'print_admin.php' => 'מדפסת, מכסות ויומן'] as $f => $l) echo '<a href="' . $f . '"' . ($f === $cur ? ' class="on" aria-current="page"' : '') . '>' . e($l) . '</a>';
+  foreach ($tabs as $f => $l) echo '<a href="' . $f . '"' . ($f === $cur ? ' class="on" aria-current="page"' : '') . '>' . e($l) . '</a>';
   echo '</nav>';
+}
+/** מורות פעילות (למנהלת/מזכירות: כרטיסים ודשבורדים). */
+function print_teacher_list(): array { return db()->query("SELECT id, display_name, username, print_quota FROM users WHERE active = 1 AND role = 'teacher' ORDER BY display_name")->fetchAll(); }
+/** חודש תקין בצורת YYYY-MM, ואם לא תקין החודש הנוכחי. */
+function print_month_arg(string $m): string { return preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $m) ? $m : date('Y-m'); }
+/** שורות חודשים לבחירה: 12 החודשים האחרונים. */
+function print_month_chips(string $cur, string $page, string $extra = ''): void {
+  echo '<nav class="prtabs mchips" aria-label="חודש">';
+  for ($i = 0; $i < 12; $i++) { $ym = date('Y-m', strtotime('first day of -' . $i . ' month')); echo '<a href="' . $page . '?m=' . $ym . $extra . '"' . ($ym === $cur ? ' class="on" aria-current="page"' : '') . '>' . e(print_month_label($ym)) . '</a>'; }
+  echo '</nav>';
+}
+function print_month_label(string $ym): string {
+  static $n = [1 => 'ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
+  return $n[(int)substr($ym, 5, 2)] . ' ' . substr($ym, 0, 4);
+}
+/** נתוני חודש למורה אחת: עמודים שהודפסו, ממתינים, מספר עבודות, כשלים, ופירוט לפי יום. */
+function print_month_stats(int $uid, string $ym): array {
+  $from = $ym . '-01 00:00:00'; $to = date('Y-m-d H:i:s', strtotime($from . ' +1 month'));
+  $q = db()->prepare('SELECT status, pages, copies, created_at FROM print_jobs WHERE user_id = ? AND created_at >= ? AND created_at < ?'); $q->execute([$uid, $from, $to]);
+  $r = ['done' => 0, 'queued' => 0, 'jobs' => 0, 'failed' => 0, 'cancelled' => 0, 'days' => []];
+  foreach ($q->fetchAll() as $j) {
+    $p = (int)$j['pages'] * (int)$j['copies']; $r['jobs']++;
+    if ($j['status'] === 'done') { $r['done'] += $p; $d = (int)substr((string)$j['created_at'], 8, 2); $r['days'][$d] = ($r['days'][$d] ?? 0) + $p; }
+    elseif (in_array($j['status'], ['queued', 'printing'], true)) $r['queued'] += $p;
+    elseif ($j['status'] === 'failed') $r['failed']++; else $r['cancelled']++;
+  }
+  return $r;
+}
+/** גרף עמודות יומי (SVG בלי עיצוב בתוך ה-HTML). */
+function print_days_svg(array $days, string $ym): string {
+  $n = (int)date('t', strtotime($ym . '-01')); $max = max(1, $days ? max($days) : 1); $w = 100 / $n;
+  $o = '<svg class="pdays" viewBox="0 0 100 30" preserveAspectRatio="none" role="img" aria-label="הדפסות לפי יום בחודש"><rect class="bg" width="100" height="30"/>';
+  foreach ($days as $d => $v) { $h = max(1, round($v / $max * 28, 1)); $o .= '<rect class="fg" x="' . round(($d - 1) * $w + 0.3, 2) . '" y="' . (30 - $h) . '" width="' . round($w - 0.6, 2) . '" height="' . $h . '"><title>' . $d . ': ' . $v . ' עמ׳</title></rect>'; }
+  return $o . '</svg>';
+}
+/** כרטיס דשבורד של מורה לחודש. */
+function print_dash_panel(array $t, string $ym, bool $link = true): void {
+  $uid = (int)$t['id']; $s = print_month_stats($uid, $ym); $quota = print_quota_of($uid); $pc = $quota > 0 ? min(100, (int)round(($s['done'] + $s['queued']) / $quota * 100)) : 100;
+  echo '<div class="card pdash"><div class="prh"><b>' . ($link ? '<a href="print_teacher.php?id=' . $uid . '&amp;m=' . e($ym) . '">' . e($t['display_name']) . '</a>' : e($t['display_name'])) . '</b><span class="mu">מכסה: ' . $quota . ' עמ׳</span></div>';
+  echo '<div class="pkpi"><div><b>' . $s['done'] . '</b><span>עמודים שהודפסו</span></div><div><b>' . $s['jobs'] . '</b><span>עבודות</span></div><div><b>' . $s['queued'] . '</b><span>ממתינים</span></div><div><b>' . $s['failed'] . '</b><span>נכשלו</span></div></div>';
+  echo '<svg class="pbar' . ($pc >= 90 ? ' hot' : '') . '" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="bg" width="100" height="8"/><rect class="fg" width="' . $pc . '" height="8"/></svg>';
+  echo print_days_svg($s['days'], $ym) . '</div>';
+}
+/** טבלת הדפסות של משתמשת (כרטיס מורה). */
+function print_jobs_table(array $jobs, bool $cancel = true): void {
+  if (!$jobs) { echo '<p class="mu">אין הדפסות בחודש זה.</p>'; return; }
+  echo '<table class="prt"><tr><th>קובץ</th><th>עמודים</th><th>עותקים</th><th>נשלח</th><th>מצב</th><th></th></tr>';
+  foreach ($jobs as $j) {
+    echo '<tr><td data-l="קובץ">' . e($j['orig_name']) . (!empty($j['by_name']) ? ' <span class="mu">(נשלח ע"י ' . e($j['by_name']) . ')</span>' : '') . '</td><td data-l="עמודים">' . (int)$j['pages'] . '</td><td data-l="עותקים">' . (int)$j['copies'] . ($j['duplex'] ? ' · דו־צדדי' : '') . ' · ' . e($j['paper']) . '</td>'
+      . '<td data-l="נשלח">' . e(date('d/m H:i', strtotime($j['created_at']))) . '</td><td data-l="מצב"><span class="pill pj-' . e($j['status']) . '">' . e(PRINT_STATUS[$j['status']] ?? $j['status']) . '</span>' . ($j['error'] !== '' ? ' <span class="er">' . e($j['error']) . '</span>' : '') . '</td><td>';
+    if ($cancel && $j['status'] === 'queued') echo '<form method="post" class="inl">' . csrf_field() . '<input type="hidden" name="act" value="cancel"><input type="hidden" name="id" value="' . (int)$j['id'] . '"><button class="sec">ביטול</button></form>';
+    echo '</td></tr>';
+  }
+  echo '</table>';
 }
 /** המדפסות שהסוכן דיווח עליהן (שמות), והמדפסת שנבחרה. */
 function print_printers(): array { $j = json_decode(setting_get('print_printers', '[]'), true); return is_array($j) ? array_values(array_filter($j, 'is_string')) : []; }
