@@ -75,6 +75,7 @@ require_once __DIR__ . '/mailing.php';
 require_once __DIR__ . '/leads.php';
 require_once __DIR__ . '/nedarim.php';
 require_once __DIR__ . '/concurrency.php';
+require_once __DIR__ . '/print.php';
 require_once __DIR__ . '/notes.php';
 require_once __DIR__ . '/mfa_email.php';
 require_once __DIR__ . '/backup.php';
@@ -235,7 +236,7 @@ function page_head(string $title, bool $nav = true): void {
      . '<meta name="robots" content="noindex,nofollow"><title>' . (is_test_env() ? '[בדיקות] ' : '') . e($title) . ' – עלמא</title><link rel="icon" href="/app/assets/favicon.ico?v=' . asset_v('favicon.ico') . '" sizes="any"><link rel="icon" type="image/png" sizes="32x32" href="/app/assets/icon-32.png?v=' . asset_v('icon-32.png') . '"><link rel="icon" type="image/png" sizes="192x192" href="/app/assets/icon-192.png?v=' . asset_v('icon-192.png') . '"><link rel="apple-touch-icon" href="/app/assets/apple-touch-icon.png?v=' . asset_v('apple-touch-icon.png') . '"><link rel="manifest" href="/app/assets/manifest.json?v=' . asset_v('manifest.json') . '"><meta name="theme-color" content="#7ba23a"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="עלמא"><link rel="stylesheet" href="/app/assets/style.css?v=' . asset_v('style.css') . '"><script src="/app/assets/app.js?v=' . asset_v('app.js') . '" defer></script></head><body' . (is_test_env() ? ' class="envtest"' : '') . '>' . (is_test_env() ? '<div class="envbar">סביבת בדיקות · נתונים מומצאים · לא נשלחות הודעות אמיתיות · <a href="' . e(env_other_url()) . '">מעבר לאתר האמיתי</a></div>' : '');
   if ($nav && ($u = user())) {
     $cur = basename((string)($_SERVER['SCRIPT_NAME'] ?? ''));
-    $alias = ['student.php' => 'students.php', 'family.php' => 'collection.php', 'payer.php' => 'collection.php', 'collection_import.php' => 'collection.php', 'income_pending.php' => 'collection.php', 'payments_import.php' => 'collection.php', 'monthly.php' => 'collection.php', 'dashboard.php' => 'collection.php', 'charges.php' => 'collection.php', 'gad.php' => 'collection.php', 'nedarim_orders.php' => 'collection.php', 'income_import.php' => 'collection.php', 'registrations.php' => 'students.php', 'moe_sync.php' => 'students.php', 'phones_import.php' => 'students.php', 'oldsync.php' => 'import.php', 'rollover.php' => 'import.php', 'exports.php' => 'import.php'];
+    $alias = ['print_admin.php' => 'print.php', 'student.php' => 'students.php', 'family.php' => 'collection.php', 'payer.php' => 'collection.php', 'collection_import.php' => 'collection.php', 'income_pending.php' => 'collection.php', 'payments_import.php' => 'collection.php', 'monthly.php' => 'collection.php', 'dashboard.php' => 'collection.php', 'charges.php' => 'collection.php', 'gad.php' => 'collection.php', 'nedarim_orders.php' => 'collection.php', 'income_import.php' => 'collection.php', 'registrations.php' => 'students.php', 'moe_sync.php' => 'students.php', 'phones_import.php' => 'students.php', 'oldsync.php' => 'import.php', 'rollover.php' => 'import.php', 'exports.php' => 'import.php'];
     $on = $alias[$cur] ?? $cur;
     $ic = fn(string $d) => '<svg class="ni" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $d . '</svg>';
     $icons = [
@@ -244,6 +245,7 @@ function page_head(string $title, bool $nav = true): void {
       'leads.php' => '<circle cx="9" cy="8" r="3.2"/><circle cx="17" cy="9.5" r="2.4"/><path d="M3 19c.6-3.4 3-5 6-5s5.4 1.6 6 5M15.5 14.2c2.6-.3 4.6 1 5.5 4"/>',
       'reminders.php' => '<path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15z"/><path d="M10 21a2 2 0 0 0 4 0"/>',
       'documents.php' => '<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M9.5 12h5M9.5 15.5h5"/>',
+      'print.php' => '<path d="M7 8V3.5h10V8"/><rect x="3.5" y="8" width="17" height="8.5" rx="2"/><path d="M7 14h10v6.5H7z"/>',
       'mailing.php' => '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3.5 7l8.5 6 8.5-6"/>',
       'security.php' => '<path d="M12 3l7.5 3v5.5c0 4.5-3 8-7.5 9.5-4.5-1.5-7.5-5-7.5-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/>',
       'maint' => '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3.5 17.5a1.8 1.8 0 0 0 2.5 2.5l5.8-5.8a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.2-.6-.6-2.2z"/>',
@@ -251,7 +253,7 @@ function page_head(string $title, bool $nav = true): void {
       'admin' => '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/>',
     ];
     echo '<header class="top"><a class="brand" href="' . home_page($u) . '"><img src="/app/assets/logo-mark.png" alt="" width="30" height="30"><b>עלמא</b></a><nav>';
-    $main = ['students.php' => 'תלמידות', 'collection.php' => 'גבייה']; if ($u['role'] === 'registrar') $main = ['leads.php' => 'מאגר אחים']; if ($u['role'] === 'counselor') $main = ['students.php' => 'תלמידות']; if (in_array($u['role'], ['admin', 'secretary'], true)) { $main['mailing.php'] = 'דיוור'; $main['documents.php'] = 'מסמכים'; $main['leads.php'] = 'מאגר אחים'; } if (in_array($u['role'], COLLECTION_ROLES, true)) $main['reminders.php'] = 'תזכורות'; $main['security.php'] = 'אבטחה';
+    $main = ['students.php' => 'תלמידות', 'collection.php' => 'גבייה']; if ($u['role'] === 'registrar') $main = ['leads.php' => 'מאגר אחים']; if ($u['role'] === 'counselor') $main = ['students.php' => 'תלמידות']; if ($u['role'] === 'teacher') $main = ['print.php' => 'הדפסות']; if (in_array($u['role'], ['admin', 'secretary'], true)) { $main['print.php'] = 'הדפסות'; $main['mailing.php'] = 'דיוור'; $main['documents.php'] = 'מסמכים'; $main['leads.php'] = 'מאגר אחים'; } if (in_array($u['role'], COLLECTION_ROLES, true)) $main['reminders.php'] = 'תזכורות'; $main['security.php'] = 'אבטחה';
     foreach ($main as $f => $l) {
       if ($f === 'collection.php' && in_array($u['role'], ['admin', 'secretary'], true)) {   // גבייה: תפריט עם תיקי גבייה ונדרים פלוס
         $cset = ['collection.php' => 'תיקי גבייה', 'nedarim_orders.php' => 'נדרים פלוס'];
@@ -263,7 +265,7 @@ function page_head(string $title, bool $nav = true): void {
       echo '<a href="' . $f . '"' . ($f === $on ? ' class="on"' : '') . ' title="' . e($l) . '">' . $ic($icons[$f]) . '<span>' . e($l) . '</span></a>';
     }
     if ($u['role'] === 'admin') {
-      $adm = ['import.php' => 'ייבוא', 'users.php' => 'משתמשים', 'audit.php' => 'יומן פעולות', 'archive.php' => 'ארכיון', 'geo.php' => 'ערים ורחובות', 'settings.php' => 'הגדרות', 'nedarim.php' => 'נדרים פלוס (הגדרות)', 'release_notes.php' => 'מה חדש'];
+      $adm = ['import.php' => 'ייבוא', 'users.php' => 'משתמשים', 'audit.php' => 'יומן פעולות', 'archive.php' => 'ארכיון', 'geo.php' => 'ערים ורחובות', 'settings.php' => 'הגדרות', 'nedarim.php' => 'נדרים פלוס (הגדרות)', 'id_redact.php' => 'טשטוש תעודות זהות', 'release_notes.php' => 'מה חדש'];
       $mnt = ['backups.php' => 'גיבויים', 'backup_log.php' => 'יומן גיבויים', 'health.php' => 'בדיקת מערכת'];
       $bud = ['budget.php' => 'סיכום', 'budget_tx.php' => 'תנועות', 'budget_pay.php' => 'לתשלום', 'budget_suppliers.php' => 'ספקים', 'budget_plan.php' => 'תקציב מול ביצוע', 'budget_recon.php' => 'התאמת בנק', 'budget_cats.php' => 'קטגוריות וכללים'];
       foreach ([['תקציב', 'budget', $bud], ['ניהול', 'admin', $adm], ['תחזוקה', 'maint', $mnt]] as [$tt, $ik, $set]) {
@@ -292,8 +294,8 @@ function page_foot(): void { $v = app_version(); echo '</main>' . ($v !== '' && 
 
 const GRADES = ['ז', 'ח', 'ט', 'י', 'יא', 'יב'];
 const STATUS = ['active' => 'פעילה', 'left' => 'עזבה', 'pending' => 'ממתינה לאישור'];
-const ROLES = ['admin' => 'מנהלת מערכת', 'secretary' => 'מזכירות', 'finance' => 'גבייה (צפייה בלבד, בלי מסמכים וזהויות)', 'registrar' => 'רשמת (מאגר אחים בצפייה בלבד)', 'counselor' => 'יועצת (תלמידות בצפייה בלבד)'];
+const ROLES = ['admin' => 'מנהלת מערכת', 'secretary' => 'מזכירות', 'finance' => 'גבייה (צפייה בלבד, בלי מסמכים וזהויות)', 'registrar' => 'רשמת (מאגר אחים בצפייה בלבד)', 'counselor' => 'יועצת (תלמידות בצפייה בלבד)', 'teacher' => 'מורה (הדפסה בלבד)'];
 /** תפקידים מוגבלים: הדפים היחידים שמותרים להם (בנוסף לאבטחה ויציאה). */
-const ROLE_PAGES = ['registrar' => ['leads.php'], 'counselor' => ['students.php', 'student.php']];
+const ROLE_PAGES = ['registrar' => ['leads.php'], 'counselor' => ['students.php', 'student.php'], 'teacher' => ['print.php']];
 /** דף הבית לפי תפקיד. */
-function home_page(?array $u = null): string { $u = $u ?? user(); return ($u['role'] ?? '') === 'registrar' ? 'leads.php' : 'students.php'; }
+function home_page(?array $u = null): string { $u = $u ?? user(); return match ($u['role'] ?? '') { 'registrar' => 'leads.php', 'teacher' => 'print.php', default => 'students.php' }; }

@@ -427,14 +427,14 @@
     var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(src, 0, 0, c.width, c.height); return c;
   }
   // קובץ (תמונה או PDF) → רשימת קנבסים (עמודים)
-  function spCanvases(blob, mime) {
+  function spCanvases(blob, mime, maxPages) {
     if (mime === 'application/pdf' || /\.pdf$/i.test(blob.name || '')) {
       return spLoad('vendor/pdf/pdf.min.js').then(function () {
         window.pdfjsLib.GlobalWorkerOptions.workerSrc = SP_BASE + 'vendor/pdf/pdf.worker.min.js';
         return blob.arrayBuffer();
       }).then(function (buf) { return window.pdfjsLib.getDocument({ data: buf, isEvalSupported: false }).promise; }).then(function (pdf) {
         var out = [], chain = Promise.resolve();
-        for (var p = 1; p <= Math.min(pdf.numPages, 4); p++) (function (n) {
+        for (var p = 1; p <= Math.min(pdf.numPages, maxPages || 4); p++) (function (n) {
           chain = chain.then(function () { return pdf.getPage(n); }).then(function (pg) {
             var v1 = pg.getViewport({ scale: 1 }), v = pg.getViewport({ scale: 2400 / Math.max(v1.width, v1.height) });
             var c = document.createElement('canvas'); c.width = Math.round(v.width); c.height = Math.round(v.height);
@@ -530,7 +530,7 @@
     });
     return chain.then(function () { return w.setParameters({ tessedit_pageseg_mode: '11' }); }).then(function () { return merged; });
   }
-    window.__spach = { parse: spParse, merge: spMerge, read: spRead };
+    window.__spach = { parse: spParse, merge: spMerge, read: spRead, tools: { load: spLoad, worker: spGetWorker, canvases: spCanvases, variant: spVariant, words: spWordsOf } };
 
   // ---- ממשק: אזור קריאת ספח בטופס תלמידה חדשה ובכרטיס ----
   function spEsc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
@@ -1156,5 +1156,229 @@
     var f = b.closest('form'); if (!f) return;
     f.querySelectorAll('.mchip input').forEach(function (c) { c.checked = on; });
     go(f);
+  });
+})();
+
+// ===== טשטוש תאריך הנפקה בסריקות תעודת זהות (בדפדפן; הקובץ המקורי לא נשמר) =====
+// מחפש בתמונה את השורה "תאריך הנפקה" (OCR מקומי), ממלא אותה בצבע אחיד שאי אפשר לשחזר ממנו, ומאפשר סימון ידני.
+// הקובץ שנשמר מכיל סימון (alma-redacted:v1) והשרת מקבל סריקות זהות רק איתו.
+(function () {
+  var MARK = 'alma-redacted:v1', ID_KINDS = ['id', 'parent_id', 'spach'], FILL = '#2b2b2b';
+  var done = (typeof WeakSet === 'function') ? new WeakSet() : null;
+  function T() { return window.__spach && window.__spach.tools; }
+  function norm(t) { return String(t || '').replace(/[^א-ת]/g, ''); }
+  function isLabel(t) { return /הנפק|הונפק|הוצא/.test(norm(t)) || /^issue/i.test(String(t || '').replace(/[^A-Za-z]/g, '')); }
+  var DATE_RE = /\d{1,2}\s*[.\/\-,]\s*\d{1,2}\s*[.\/\-,]\s*\d{2,4}/;
+  function cy(b) { return (b.y0 + b.y1) / 2; }
+  function hh(b) { return b.y1 - b.y0; }
+  function gapX(a, b) { return Math.max(0, Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1)); }
+  function union(list, pad, W, H) {
+    var x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1; list.forEach(function (b) { x0 = Math.min(x0, b.x0); y0 = Math.min(y0, b.y0); x1 = Math.max(x1, b.x1); y1 = Math.max(y1, b.y1); });
+    var ph = (y1 - y0) * pad; x0 = Math.max(0, x0 - ph); y0 = Math.max(0, y0 - ph); x1 = Math.min(W, x1 + ph); y1 = Math.min(H, y1 + ph);
+    return { x: Math.round(x0), y: Math.round(y0), w: Math.round(x1 - x0), h: Math.round(y1 - y0) };
+  }
+  // מילים → תיבות לטשטוש בעמוד אחד (התווית "תאריך הנפקה" + התאריך שלידה)
+  function boxesFrom(words, W, H) {
+    var out = [];
+    words.filter(function (w) { return isLabel(w.t); }).forEach(function (L) {
+      var lh = Math.max(hh(L), 8), best = null, bs = 1e9;
+      words.forEach(function (D) {
+        if (D === L || !(DATE_RE.test(D.t))) return;
+        var dx = gapX(L, D), dy = Math.abs(cy(L) - cy(D)), s = null;
+        if (dy < 0.9 * Math.max(lh, hh(D)) && dx <= 12 * lh) s = dx;
+        else if (cy(D) > cy(L) && cy(D) - cy(L) <= 4.5 * lh && dx <= 2 * lh) s = (cy(D) - cy(L)) * 2 + dx;
+        if (s !== null && s < bs) { bs = s; best = D; }
+      });
+      var part = [L];
+      words.forEach(function (w) { if (w !== L && norm(w.t) === 'תאריך' && Math.abs(cy(w) - cy(L)) < 0.9 * lh && gapX(w, L) < 3 * lh) part.push(w); });
+      if (best) part.push(best);
+      else {   // לא נמצא תאריך ליד התווית: מסמנים את התווית ואת השורה שלידה (המשתמשת תאשר או תתקן)
+        words.forEach(function (w) { if (w !== L && /\d/.test(w.t) && Math.abs(cy(w) - cy(L)) < 0.9 * lh && gapX(w, L) < 10 * lh) part.push(w); });
+      }
+      out.push(union(part, 0.35, W, H));
+    });
+    return out;
+  }
+  function overlapRatio(a, b) {
+    var x = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)), y = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+    return x * y / Math.min(a.w * a.h, b.w * b.h);
+  }
+  function dedupe(list) { var o = []; list.forEach(function (b) { if (!o.some(function (c) { return overlapRatio(b, c) > 0.5; })) o.push(b); }); return o; }
+  function detect(pages, say) {
+    var t = T(); if (!t) return Promise.reject(new Error('מנוע הקריאה לא נטען'));
+    return t.worker(say || function () {}).then(function (w) {
+      var res = pages.map(function () { return []; }), chain = Promise.resolve();
+      pages.forEach(function (pg, pi) {
+        [0, 110].forEach(function (th) {
+          chain = chain.then(function () { say('מחפש את תאריך ההנפקה… (עמוד ' + (pi + 1) + ' מתוך ' + pages.length + ')'); return w.recognize(t.variant(pg, th), {}, { blocks: true }); })
+            .then(function (r) { res[pi] = res[pi].concat(boxesFrom(t.words(r.data), pg.width, pg.height)); });
+        });
+      });
+      return chain.then(function () { return res.map(dedupe); });
+    });
+  }
+  // ---- כתיבת הקובץ המטושטש: JPEG (עמוד אחד מתמונה) או PDF (כמה עמודים / מקור PDF), עם סימון ----
+  function paint(pg, boxes) {
+    var c = document.createElement('canvas'); c.width = pg.width; c.height = pg.height; var x = c.getContext('2d'); x.drawImage(pg, 0, 0);
+    x.fillStyle = FILL; boxes.forEach(function (b) { x.fillRect(b.x, b.y, b.w, b.h); }); return c;
+  }
+  function toJpegBytes(c) { return new Promise(function (res, rej) { c.toBlob(function (b) { b ? b.arrayBuffer().then(function (ab) { res(new Uint8Array(ab)); }) : rej(new Error('המרה נכשלה')); }, 'image/jpeg', 0.9); }); }
+  function withComment(u8, text) {
+    var enc = new TextEncoder().encode(text), len = enc.length + 2, seg = new Uint8Array(4 + enc.length); seg[0] = 0xFF; seg[1] = 0xFE; seg[2] = len >> 8; seg[3] = len & 255; seg.set(enc, 4);
+    var o = new Uint8Array(u8.length + seg.length); o.set(u8.subarray(0, 2), 0); o.set(seg, 2); o.set(u8.subarray(2), 2 + seg.length); return o;
+  }
+  function buildPdf(jpgs, marker) {
+    var enc = new TextEncoder(), parts = [], off = 0, offs = {}, n = jpgs.length, total = 4 + 3 * n;
+    function put(x) { var b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); off += b.length; }
+    put('%PDF-1.4\n');
+    var kids = []; for (var i = 0; i < n; i++) kids.push((4 + 3 * i) + ' 0 R');
+    offs[1] = off; put('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+    offs[2] = off; put('2 0 obj\n<< /Type /Pages /Kids [' + kids.join(' ') + '] /Count ' + n + ' >>\nendobj\n');
+    jpgs.forEach(function (j, i) {
+      var pw = 595, ph = Math.round(595 * j.h / j.w * 100) / 100, pn = 4 + 3 * i, im = pn + 1, ct = pn + 2, content = 'q ' + pw + ' 0 0 ' + ph + ' 0 0 cm /Im0 Do Q';
+      offs[pn] = off; put(pn + ' 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + pw + ' ' + ph + '] /Resources << /XObject << /Im0 ' + im + ' 0 R >> >> /Contents ' + ct + ' 0 R >>\nendobj\n');
+      offs[im] = off; put(im + ' 0 obj\n<< /Type /XObject /Subtype /Image /Width ' + j.w + ' /Height ' + j.h + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + j.bytes.length + ' >>\nstream\n'); put(j.bytes); put('\nendstream\nendobj\n');
+      offs[ct] = off; put(ct + ' 0 obj\n<< /Length ' + content.length + ' >>\nstream\n' + content + '\nendstream\nendobj\n');
+    });
+    offs[3] = off; put('3 0 obj\n<< /Producer (Alma) /Subject (' + marker + ') >>\nendobj\n');
+    var xr = off; put('xref\n0 ' + (total) + '\n0000000000 65535 f \n');
+    for (var k = 1; k < total; k++) put(('0000000000' + offs[k]).slice(-10) + ' 00000 n \n');
+    put('trailer\n<< /Size ' + total + ' /Root 1 0 R /Info 3 0 R >>\nstartxref\n' + xr + '\n%%EOF\n');
+    return new Blob(parts, { type: 'application/pdf' });
+  }
+  function render(pages, boxes, asPdf, none) {
+    var marker = MARK + ';n=' + boxes.reduce(function (a, b) { return a + b.length; }, 0) + (none ? ';none' : '');
+    return Promise.all(pages.map(function (pg, i) { var c = paint(pg, boxes[i]); return toJpegBytes(c).then(function (u8) { return { bytes: u8, w: c.width, h: c.height }; }); })).then(function (js) {
+      if (!asPdf) return new Blob([withComment(js[0].bytes, marker)], { type: 'image/jpeg' });
+      return buildPdf(js, marker);
+    });
+  }
+  // ---- חלון האישור והסימון הידני ----
+  function el(tag, cls, txt) { var e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
+  function review(pages, boxes, title, info) {
+    return new Promise(function (resolve) {
+      var ov = el('div', 'idrm'), box = el('div', 'idrb'); ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.appendChild(box);
+      box.appendChild(el('h2', '', title));
+      var msg = el('p', 'idrmsg', ''); box.appendChild(msg);
+      box.appendChild(el('p', 'mu', 'האזור המסומן באדום יימלא בצבע אחיד שאי אפשר לשחזר, והקובץ המקורי לא יישמר. גרירה על התמונה מוסיפה אזור; לחיצה על אזור מסירה אותו.'));
+      var holder = el('div', 'idrpg'); box.appendChild(holder); var cans = [];
+      function draw(i) {
+        var c = cans[i], x = c.getContext('2d'), pg = pages[i]; x.drawImage(pg, 0, 0);
+        boxes[i].forEach(function (b) { x.fillStyle = 'rgba(214,40,40,.45)'; x.fillRect(b.x, b.y, b.w, b.h); x.strokeStyle = '#d62828'; x.lineWidth = Math.max(3, pg.width / 400); x.strokeRect(b.x, b.y, b.w, b.h); });
+        if (c.__drag) { var d = c.__drag; x.fillStyle = 'rgba(214,40,40,.3)'; x.fillRect(Math.min(d.x0, d.x1), Math.min(d.y0, d.y1), Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0)); }
+      }
+      function total() { return boxes.reduce(function (a, b) { return a + b.length; }, 0); }
+      function sync() {
+        var n = total(); okB.disabled = n === 0;
+        msg.className = 'idrmsg' + (n ? ' ok' : ' er');
+        msg.textContent = n ? 'סומנו ' + n + ' אזורים לטשטוש. בדקי שהתאריך מכוסה ואז אשרי.' : (info || 'לא זוהתה שורת תאריך הנפקה. סמני אותה ידנית בגרירה, או לחצי "אין תאריך הנפקה בקובץ" אם אין כזו.');
+      }
+      pages.forEach(function (pg, i) {
+        var c = document.createElement('canvas'); c.width = pg.width; c.height = pg.height; c.className = 'idrc'; cans.push(c); holder.appendChild(c); draw(i);
+        function pt(e) { var r = c.getBoundingClientRect(); return { x: (e.clientX - r.left) * c.width / r.width, y: (e.clientY - r.top) * c.height / r.height }; }
+        c.addEventListener('pointerdown', function (e) { var p = pt(e); c.setPointerCapture(e.pointerId); c.__drag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y }; });
+        c.addEventListener('pointermove', function (e) { if (!c.__drag) return; var p = pt(e); c.__drag.x1 = p.x; c.__drag.y1 = p.y; draw(i); });
+        c.addEventListener('pointerup', function (e) {
+          var d = c.__drag; c.__drag = null; if (!d) return; var p = pt(e); d.x1 = p.x; d.y1 = p.y;
+          var w = Math.abs(d.x1 - d.x0), h = Math.abs(d.y1 - d.y0), minS = c.width / 60;
+          if (w > minS && h > minS / 2) boxes[i].push({ x: Math.round(Math.min(d.x0, d.x1)), y: Math.round(Math.min(d.y0, d.y1)), w: Math.round(w), h: Math.round(h) });
+          else { var k = -1; boxes[i].forEach(function (b, j) { if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) k = j; }); if (k >= 0) boxes[i].splice(k, 1); }
+          draw(i); sync();
+        });
+      });
+      var bar = el('div', 'idrbar'), okB = el('button', '', 'אישור ושמירה'), noneB = el('button', 'sec', 'אין תאריך הנפקה בקובץ'), noB = el('button', 'sec', 'ביטול');
+      [okB, noneB, noB].forEach(function (b) { b.type = 'button'; bar.appendChild(b); }); box.appendChild(bar);
+      function close(v) { document.removeEventListener('keydown', key); ov.remove(); document.body.classList.remove('idr-open'); resolve(v); }
+      function key(e) { if (e.key === 'Escape') close(null); }
+      okB.addEventListener('click', function () { close({ none: false }); });
+      noneB.addEventListener('click', function () {
+        if (total() && !window.confirm('סימנת אזורים לטשטוש. להמשיך בלי לטשטש?')) return;
+        boxes.forEach(function (b) { b.length = 0; }); close({ none: true });
+      });
+      noB.addEventListener('click', function () { close(null); });
+      document.addEventListener('keydown', key); document.body.classList.add('idr-open'); document.body.appendChild(ov); sync(); okB.focus();
+    });
+  }
+  // blob (תמונה או PDF) → Promise<{blob, name}> או null אם בוטל
+  function run(blob, name, say) {
+    say = say || function () {};
+    var isPdf = blob.type === 'application/pdf' || /\.pdf$/i.test(name || '');
+    var t = T(); if (!t) return Promise.reject(new Error('הכלי לא נטען'));
+    say('פותח את הקובץ…');
+    return t.canvases(blob, isPdf ? 'application/pdf' : (blob.type || 'image/jpeg'), 12).then(function (pages) {
+      var boxes = pages.map(function () { return []; });
+      return detect(pages, say).then(function (b) { boxes = b; return null; }, function () { return 'זיהוי אוטומטי לא זמין כרגע. סמני את אזור תאריך ההנפקה ידנית.'; })
+        .then(function (info) {
+          say('');
+          return review(pages, boxes, 'בדיקת טשטוש תאריך הנפקה – ' + (name || ''), info).then(function (r) {
+            if (!r) return null;
+            var base = String(name || 'scan').replace(/\.[^.]*$/, '');
+            return render(pages, boxes, isPdf || pages.length > 1, r.none).then(function (out) { return { blob: out, name: base + (out.type === 'application/pdf' ? '.pdf' : '.jpg') }; });
+          });
+        });
+    });
+  }
+  window.__idr = { run: run, detect: detect, boxesFrom: boxesFrom };
+  // ---- חסימת שליחת טופס עם סריקות זהות שלא טושטשו ----
+  function kindOf(f, inp) { var k = inp.getAttribute('data-idredact'); if (k === 'kind') { var s = f.elements['kind']; k = s ? s.value : ''; } return k; }
+  function pending(f) {
+    return [].filter.call(f.querySelectorAll('input[type=file][data-idredact]'), function (inp) {
+      if (ID_KINDS.indexOf(kindOf(f, inp)) < 0 || !inp.files || !inp.files.length) return false;
+      return [].some.call(inp.files, function (x) { return !(done && done.has(x)); });
+    });
+  }
+  document.addEventListener('submit', function (e) {
+    var f = e.target; if (!f || !f.querySelectorAll || f.__idrBusy) return;
+    var inputs = pending(f); if (!inputs.length) return;
+    e.preventDefault(); e.stopImmediatePropagation(); f.__idrBusy = true;
+    var st = f.querySelector('.idrst'); if (!st) { st = el('p', 'idrst mu'); st.setAttribute('aria-live', 'polite'); f.appendChild(st); }
+    var say = function (t) { st.textContent = t; }, sub = e.submitter, ok = true, chain = Promise.resolve();
+    inputs.forEach(function (inp) {
+      chain = chain.then(function () {
+        if (!ok) return;
+        var files = [].slice.call(inp.files), out = [], c2 = Promise.resolve();
+        files.forEach(function (file) {
+          c2 = c2.then(function () {
+            if (!ok) return;
+            if (done && done.has(file)) { out.push(file); return; }
+            return run(file, file.name, say).then(function (r) {
+              if (!r) { ok = false; return; }
+              var nf = new File([r.blob], r.name, { type: r.blob.type }); if (done) done.add(nf); out.push(nf);
+            });
+          });
+        });
+        return c2.then(function () { if (!ok) return; var dt = new DataTransfer(); out.forEach(function (x) { dt.items.add(x); }); inp.files = dt.files; });
+      });
+    });
+    chain.then(function () {
+      f.__idrBusy = false; say('');
+      if (ok) { if (f.requestSubmit) f.requestSubmit(sub || undefined); else f.submit(); } else say('ההעלאה בוטלה: סריקות זהות נשמרות רק אחרי טשטוש תאריך ההנפקה.');
+    }).catch(function (err) { f.__idrBusy = false; say('הטשטוש נכשל: ' + (err && err.message ? err.message : 'שגיאה') + '. נסי שוב.'); });
+  }, true);
+})();
+
+// ===== כלי טשטוש לסריקות זהות קיימות (id_redact.php) =====
+(function () {
+  var b = document.getElementById('idr-start'); if (!b || !window.__idr) return;
+  var stat = document.getElementById('idr-stat'), rows = [].slice.call(document.querySelectorAll('tr[data-fid]')), tok = document.querySelector('#idr-form input[name=_t]');
+  function setS(tr, t, cls) { var c = tr.querySelector('.idr-s'); c.textContent = t; c.className = 'idr-s' + (cls ? ' ' + cls : ''); }
+  b.addEventListener('click', function () {
+    b.disabled = true; var chain = Promise.resolve(), okN = 0, skipN = 0;
+    rows.forEach(function (tr, i) {
+      chain = chain.then(function () {
+        var id = tr.getAttribute('data-fid'), name = tr.getAttribute('data-name');
+        stat.textContent = 'קובץ ' + (i + 1) + ' מתוך ' + rows.length + '…'; setS(tr, 'בטיפול…');
+        return fetch('file.php?id=' + encodeURIComponent(id), { credentials: 'same-origin' }).then(function (r) { if (!r.ok) throw new Error('פתיחת הקובץ נכשלה'); return r.blob(); }).then(function (bl) {
+          return window.__idr.run(bl, name, function (t) { stat.textContent = t; });
+        }).then(function (r) {
+          if (!r) { skipN++; setS(tr, 'דולג', 'mu'); return; }
+          var fd = new FormData(); fd.append('_t', tok.value); fd.append('id', id); fd.append('f', r.blob, r.name);
+          return fetch('file_redact.php', { method: 'POST', body: fd, credentials: 'same-origin' }).then(function (x) { return x.json().catch(function () { return { ok: false, msg: 'תשובה לא תקינה' }; }); }).then(function (j) {
+            if (j.ok) { okN++; setS(tr, 'טושטש ✓', 'ok'); } else setS(tr, 'נכשל: ' + (j.msg || ''), 'er');
+          });
+        }).catch(function (e) { setS(tr, 'נכשל: ' + (e && e.message ? e.message : ''), 'er'); });
+      });
+    });
+    chain.then(function () { stat.textContent = 'הסתיים: ' + okN + ' טושטשו' + (skipN ? ', ' + skipN + ' דולגו' : '') + '.'; b.disabled = false; });
   });
 })();

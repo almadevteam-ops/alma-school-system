@@ -59,6 +59,7 @@ if (($_GET['chunk'] ?? '') === '1') { header('X-More: ' . ($total > $pg * $per ?
 page_head('תלמידות');
 ?>
 <h1>תלמידות <span class="mu">(<?= $total ?> תוצאות)</span></h1>
+<?php if (can_edit() && ($rpn = redact_pending_count()) > 0): ?><p class="aptn">יש <?= $rpn ?> סריקות זהות שתאריך ההנפקה בהן עוד לא טושטש. <a class="btn sec" href="id_redact.php">טשטוש עכשיו</a></p><?php endif; ?>
 <?php if (can_edit()) { $pc = (int)db()->query("SELECT COUNT(*) FROM students WHERE status = 'pending' AND archived_at IS NULL")->fetchColumn();
   echo '<p class="bar">' . ($pc ? '<a class="btn" href="registrations.php">📝 ' . $pc . ' הרשמות ממתינות לאישור</a>' : '<a class="btn sec" href="registrations.php">הרשמות חדשות</a>') . ' <a class="btn sec" href="moe_sync.php">סנכרון משרד החינוך</a> <a class="btn sec" href="phones_import.php">ייבוא טלפונים מאקסל</a> <a class="btn sec" href="exports.php">ייצוא</a></p>'; } ?>
 <form class="bar auto" method="get">

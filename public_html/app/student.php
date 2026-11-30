@@ -172,7 +172,7 @@ if (!empty($_GET['e'])) $err = mb_substr((string)$_GET['e'], 0, 500);
 if ($row && $_SERVER['REQUEST_METHOD'] === 'GET' && can_see_ids()) audit('view', 'student', (string)$id, 'צפייה בכרטיס');
 $ro = !can_edit();
 $sfiles = [];
-if ($id && can_see_ids()) { $q = db()->prepare('SELECT id, kind, orig_name, mime, size, created_at FROM student_files WHERE student_id = ? ORDER BY id'); $q->execute([$id]); $sfiles = $q->fetchAll(); }
+if ($id && can_see_ids()) { $q = db()->prepare('SELECT id, kind, orig_name, mime, size, created_at' . (sf_has_red() ? ', redacted' : ', 1 AS redacted') . ' FROM student_files WHERE student_id = ? ORDER BY id'); $q->execute([$id]); $sfiles = $q->fetchAll(); }
 $val = fn($k) => $row[$k] ?? '';
 page_head($row ? $row['name'] : 'תלמידה חדשה');
 ?>
@@ -258,7 +258,7 @@ page_head($row ? $row['name'] : 'תלמידה חדשה');
     <legend>תעודת זהות אחד ההורים + ספח מלא</legend>
     <p class="mu">קובץ אחד (תמונה או PDF) שמכיל את תעודת הזהות של אחד ההורים ואת הספח המלא. הספח נקרא אוטומטית: האחים והאחיות נכנסים למאגר הרישום העתידי. אפשר גם בלי, ולהוסיף מאוחר יותר מכרטיס התלמידה.</p>
     <div class="fg">
-      <label>קובץ תעודת זהות + ספח<input type="file" name="spach[]" data-spfile accept="image/jpeg,image/png,image/webp,application/pdf"></label>
+      <label>קובץ תעודת זהות + ספח<input type="file" name="spach[]" data-spfile data-idredact="spach" accept="image/jpeg,image/png,image/webp,application/pdf"></label>
     </div>
     <input type="hidden" name="sp_src" value="ocr">
     <p class="spstat" aria-live="polite"></p>
@@ -318,12 +318,13 @@ page_head($row ? $row['name'] : 'תלמידה חדשה');
 <?php sec_close(); endif; ?>
 <?php if ($id && can_see_ids()): ?>
 <?php sec_open('docs', 'מסמכים', count($sfiles) . ' קבצים', '▤'); ?>
+  <?php if (can_edit() && ($rp = redact_pending_count($id)) > 0): ?><p class="aptn">יש <?= $rp ?> סריקות זהות שתאריך ההנפקה בהן עוד לא טושטש. <a class="btn sec" href="id_redact.php?student=<?= (int)$id ?>">טשטוש עכשיו</a></p><?php endif; ?>
   <?php if ($sfiles): ?>
   <div class="sc"><table>
     <tr><th>סוג</th><th>קובץ</th><th>גודל</th><th>הועלה</th><th></th></tr>
     <?php foreach ($sfiles as $f): ?>
     <tr>
-      <td><?= e(FILE_KINDS[$f['kind']] ?? $f['kind']) ?></td>
+      <td><?= e(FILE_KINDS[$f['kind']] ?? $f['kind']) ?><?php if (in_array($f['kind'], ID_KINDS, true) && !(int)$f['redacted']): ?> <span class="pill pending">תאריך הנפקה לא טושטש</span><?php endif; ?></td>
       <td><?= e($f['orig_name']) ?></td>
       <td><?= e(number_format($f['size'] / 1024, 0)) ?> KB</td>
       <td><?= e($f['created_at']) ?></td>
@@ -344,7 +345,7 @@ page_head($row ? $row['name'] : 'תלמידה חדשה');
     <?= csrf_field() ?><input type="hidden" name="student_id" value="<?= (int)$id ?>">
     <div class="bar">
       <label>סוג מסמך<select name="kind"><?php foreach (FILE_KINDS as $k => $v) echo '<option value="' . $k . '">' . e($v) . '</option>'; ?></select></label>
-      <label>קבצים (JPG / PNG / PDF, עד 10MB)<input type="file" name="f[]" multiple required accept="image/jpeg,image/png,image/webp,application/pdf"></label>
+      <label>קבצים (JPG / PNG / PDF, עד 10MB)<input type="file" name="f[]" multiple required data-idredact="kind" accept="image/jpeg,image/png,image/webp,application/pdf"></label>
       <button>העלאה</button>
     </div>
     <p class="mu">הקבצים נשמרים מוצפנים. כל צפייה והורדה נרשמות ביומן הפעולות.</p>

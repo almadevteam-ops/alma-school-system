@@ -1,0 +1,7 @@
+{
+  "url": "https://alma-school.co.il/app/print_agent.php",
+  "key": "הדביקי כאן את המפתח מדף ניהול ← ניהול הדפסה",
+  "printer": "KONICA MINOLTA 558e",
+  "sumatra": "C:\\AlmaPrint\\SumatraPDF.exe",
+  "pollSeconds": 5
+}
