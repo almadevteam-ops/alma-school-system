@@ -70,7 +70,8 @@ while ($true) {
     $use = if ($serverPrinter) { $serverPrinter } else { $printer }
     $target = if ($use) { "-print-to `"$use`"" } else { '-print-to-default' }
     $argStr = "$target -print-settings `"$settings`" -silent `"$path`""
-    $p = Start-Process -FilePath $sumatra -ArgumentList $argStr -PassThru -Wait -WindowStyle Hidden
+    $p = Start-Process -FilePath $sumatra -ArgumentList $argStr -PassThru -WindowStyle Hidden
+    if (-not $p.WaitForExit(120000)) { try { $p.Kill() } catch { }; throw "SumatraPDF לא סיים תוך 2 דקות. בדקי שהמדפסת '$use' מותקנת, דולקת ומחוברת, ושהיא נבחרה נכון באתר." }
     if ($p.ExitCode -ne 0) { throw "SumatraPDF החזיר קוד $($p.ExitCode)" }
     Report $id $true ''
     Log "עבודה $id נשלחה למדפסת."

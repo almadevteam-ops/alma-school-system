@@ -28,10 +28,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       if (($_POST['back'] ?? '') === 'family') redirect('family.php?id=' . $fid . '&nmsg=' . rawurlencode(($ok ? '✓ ' : '✗ ') . $m));
       if ($ok) $msg = $m; else $err = $m;
     }
+  } elseif ($act === 'rescan') {   // סריקה מחדש של כל העסקאות מתחילת השנה: משלימה מספרי קבלות ושיוך לתיקים לעסקאות שנמשכו לפני כן
+    if (($ago = nedarim_ago('nedarim_last_rescan')) < 3600) $msg = 'הסריקה בוצעה לפני ' . (int)($ago / 60) . ' דקות. נדרים פלוס מגבילים את מספר המשיכות בשעה, אפשר שוב מאוחר יותר.';
+    elseif (!bulk_lock('ned_pull')) $err = 'משיכה מנדרים פלוס כבר מתבצעת כרגע. נסי שוב בעוד רגע.';
+    else { [$n, $s, $m] = nedarim_pull(20, true); if ($m === '') { [$mn, $mm] = nedarim_pull_masav(); if ($mm !== '') $m = 'חיובי מס"ב: ' . $mm; }
+      if ($m !== '') $err = $m; else { setting_set('nedarim_last_rescan', now(), 'system'); audit('nedarim_rescan', 'nedarim', '', "נסרקו $s עסקאות"); $msg = "נסרקו $s עסקאות: מספרי הקבלות והשיוך לתיקים עודכנו."; } }
   } elseif ($act === 'pull') {
     if (($ago = nedarim_ago('nedarim_last_pull')) < NEDARIM_PULL_GAP) $msg = "העסקאות נמשכו לפני $ago שניות (על ידי מישהי אחרת או על ידך), והנתונים עדכניים. אפשר למשוך שוב בעוד כמה דקות.";
     elseif (!bulk_lock('ned_pull')) $err = 'משיכה מנדרים פלוס כבר מתבצעת כרגע. נסי שוב בעוד רגע.';
-    else { [$n, $s, $m] = nedarim_pull(4);
+    else { [$n, $s, $m] = nedarim_pull(4); if ($m === '') { [$mn, $mm] = nedarim_pull_masav(); if ($mm !== '') $m = 'חיובי מס"ב: ' . $mm; }
     if ($m !== '') $err = ($n ? "נמשכו $n עסקאות חדשות, ואז: " : '') . $m; else { audit('nedarim_pull', 'nedarim', '', "נמשכו $n חדשות מתוך $s"); $msg = $n ? "נמשכו $n עסקאות חדשות." : 'אין עסקאות חדשות.'; } }
   }
 }
@@ -62,7 +67,8 @@ page_head('נדרים פלוס – הוראות קבע');
 <?php endforeach; ?></table></div><?php endif; ?></div>
 <div class="card"><h2>עסקאות אשראי</h2>
 <p class="mu">נשמרו <?= $cnt ?> עסקאות<?php $lp = setting_get('nedarim_last_pull', ''); if ($lp) echo ' · משיכה אחרונה: ' . e(date('d/m/Y H:i', strtotime($lp))); ?>. המשיכה מוגבלת ל-20 בקשות בשעה.</p>
-<?php if ($canAct): ?><form method="post" class="bar"><?= csrf_field() ?><input type="hidden" name="act" value="pull"><button>משיכת עסקאות חדשות</button></form><?php endif; ?>
+<?php if ($canAct): ?><form method="post" class="bar"><?= csrf_field() ?><input type="hidden" name="act" value="pull"><button>משיכת עסקאות וחיובים חדשים</button></form>
+<form method="post" class="bar"><?= csrf_field() ?><input type="hidden" name="act" value="rescan"><button class="sec">רענון קבלות ושיוך לתיקים (מתחילת השנה)</button> <span class="mu">מומלץ פעם אחת אחרי העדכון, כדי להשלים קבלות לעסקאות שנמשכו בעבר.</span></form><?php endif; ?>
 <?php if ($rows): ?><div class="sc"><table><tr><th>מספר</th><th>תאריך</th><th>שם</th><th>טלפון</th><th>סכום</th><th>סוג</th><th>הוראת קבע</th><th>4 ספרות</th><th>הערות</th></tr>
 <?php foreach ($rows as $r): ?><tr><td><?= (int)$r['tid'] ?></td><td><?= $r['tx_time'] ? e(date('d/m/Y H:i', strtotime($r['tx_time']))) : '' ?></td><td><?= e($r['client_name']) ?></td><td><?= e($r['phone']) ?></td><td class="n"><?= e(money($r['amount'])) ?></td><td><?= e($r['tx_type']) ?></td><td><?= $r['keva_id'] ? (int)$r['keva_id'] : '' ?></td><td><?= e($r['last4']) ?></td><td><?= e($r['comments']) ?></td></tr><?php endforeach; ?></table></div>
 <?php if ($cnt > 100): ?><p class="mu">מוצגות 100 העסקאות האחרונות.</p><?php endif; endif; ?></div>

@@ -39,7 +39,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     elseif ($f['size'] > IMPORT_MAX_BYTES) $err = 'הקובץ גדול מדי.';
     elseif (!is_uploaded_file($f['tmp_name']) && !(defined('TESTING_UPLOADS') && TESTING_UPLOADS)) $err = 'קובץ לא תקין.';
     else {
-      $raw = (string)file_get_contents($f['tmp_name']); $prev = payimp_parse($raw);
+      try { $raw = upload_csv_text($f['tmp_name'], (string)$f['name']); } catch (Throwable $t) { $raw = ''; $err = $t->getMessage(); } $prev = payimp_parse($raw);
       if ($prev['fatal']) { $err = $prev['fatal']; $prev = null; }
       else { $token = bin2hex(random_bytes(16)); $p = pstaged($token); file_put_contents($p, enc_bytes($raw, 'payimp:' . $token), LOCK_EX); @chmod($p, 0600); audit('payimport_preview', 'payment', '', count($prev['rows']) . ' שורות'); }
     }
@@ -77,7 +77,7 @@ page_head('ייבוא תשלומים');
   <p>קובץ CSV (UTF-8), שורה לכל תשלום. חובה: <b>תלמידה</b> (אחת מהתלמידות בתיק), <b>סכום</b>, וגם <b>חודש</b> או <b>תאריך</b>. אופציונלי: אמצעי, אסמכתא, הערה, <b>עבור</b> (תחילת שם חיוב קיים בתיק, למשל "ספרי לימוד", כדי לשייך את התשלום אליו).</p>
   <p class="mu">אם אין תאריך, יירשם ראשון החודש כתאריך משוער. אותו תשלום (תיק, סכום, תאריך, אמצעי, חודש) לא ייכנס פעמיים. לא נשמרים מספרי כרטיס.</p>
   <form method="post" enctype="multipart/form-data"><?= csrf_field() ?><input type="hidden" name="act" value="preview">
-    <div class="bar"><label>קובץ CSV<input type="file" name="csv" required accept=".csv,text/csv,text/plain"></label><button>תצוגה מקדימה</button><a class="btn sec" href="payments_import.php?template=1">תבנית לדוגמה</a></div></form>
+    <div class="bar"><label>קובץ Excel או CSV<input type="file" name="csv" required accept=".xlsx,.csv,text/csv,text/plain"></label><button>תצוגה מקדימה</button><a class="btn sec" href="payments_import.php?template=1">תבנית לדוגמה</a></div></form>
 </div>
 <div class="card">
   <h2>עדכון מהגבייה בהדבקה</h2>

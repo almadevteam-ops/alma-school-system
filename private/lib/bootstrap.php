@@ -83,12 +83,15 @@ require_once __DIR__ . '/backup_delta.php';
 require_once __DIR__ . '/budget.php';
 require_once __DIR__ . '/budget_pay.php';
 require_once __DIR__ . '/budget_ledger.php';
+require_once __DIR__ . '/tabular.php';
 require_once __DIR__ . '/budget_plan.php';
 require_once __DIR__ . '/budget_drive.php';
 require_once __DIR__ . '/test_mask.php';
 require_once __DIR__ . '/charge_import.php';
 require_once __DIR__ . '/reminders.php';
 require_once __DIR__ . '/docs.php';
+
+xlsx_export_hook();
 
 // ---- HTTPS ----
 if (PHP_SAPI !== 'cli' && cfg('force_https', true) && !is_https()) {

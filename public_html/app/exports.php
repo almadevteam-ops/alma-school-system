@@ -80,10 +80,10 @@ page_head('ייצוא נתונים');
         <label class="chk"><input type="checkbox" name="mail" value="1" checked> מיילים</label>
         <label class="chk"><input type="checkbox" name="addr" value="1" checked> כתובת ועיר</label>
         <label class="chk"><input type="checkbox" name="more" value="1" checked> פרטים נוספים (סטטוס, קופת חולים, מצב הורים, ועדה, רגישות, הנחה)</label></fieldset>
-      <div class="bar"><button name="f" value="csv">CSV</button> <button class="sec" name="f" value="print">הדפסה / PDF</button></div></form></div>
+      <div class="bar"><button name="f" value="csv">CSV</button> <button class="sec" name="fmt" value="xlsx">Excel</button> <button class="sec" name="f" value="print">הדפסה / PDF</button></div></form></div>
 <?php if ($col): ?>
-  <div class="card"><b>גבייה לפי חודשים</b><p class="mu">מצב כל חודש לכל תיק, שולם ויתרה.</p><a class="btn" href="exports.php?v=collection&f=csv">CSV</a> <a class="btn sec" href="exports.php?v=collection&f=print">הדפסה / PDF</a></div>
-  <div class="card"><b>חיובים חד-פעמיים</b><p class="mu">כל חיוב לכל תיק: סכום, הנחה, שולם וחסר.</p><a class="btn" href="exports.php?v=charges&f=csv">CSV</a> <a class="btn sec" href="exports.php?v=charges&f=print">הדפסה / PDF</a></div>
+  <div class="card"><b>גבייה לפי חודשים</b><p class="mu">מצב כל חודש לכל תיק, שולם ויתרה.</p><a class="btn" href="exports.php?v=collection&f=csv">CSV</a> <a class="btn sec" href="exports.php?v=collection&f=csv&fmt=xlsx">Excel</a> <a class="btn sec" href="exports.php?v=collection&f=print">הדפסה / PDF</a></div>
+  <div class="card"><b>חיובים חד-פעמיים</b><p class="mu">כל חיוב לכל תיק: סכום, הנחה, שולם וחסר.</p><a class="btn" href="exports.php?v=charges&f=csv">CSV</a> <a class="btn sec" href="exports.php?v=charges&f=csv&fmt=xlsx">Excel</a> <a class="btn sec" href="exports.php?v=charges&f=print">הדפסה / PDF</a></div>
 <?php endif; ?>
 <?php if (can_edit()): ?><div class="card"><b>תבנית ייבוא תלמידות</b><p class="mu">קובץ לדוגמה עם הכותרות המדויקות.</p><a class="btn sec" href="import.php?template=1">הורדת תבנית</a></div><?php endif; ?>
 </div>

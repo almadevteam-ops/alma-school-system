@@ -20,7 +20,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     elseif ($f['size'] > IMPORT_MAX_BYTES) $err = 'הקובץ גדול מדי.';
     elseif (!is_uploaded_file($f['tmp_name']) && !(defined('TESTING_UPLOADS') && TESTING_UPLOADS)) $err = 'קובץ לא תקין.';
     else {
-      $raw = (string)file_get_contents($f['tmp_name']); $prev = colimp_parse($raw);
+      try { $raw = upload_csv_text($f['tmp_name'], (string)$f['name']); } catch (Throwable $t) { $raw = ''; $err = $t->getMessage(); } $prev = colimp_parse($raw);
       if ($prev['fatal']) { $err = $prev['fatal']; $prev = null; }
       else { $token = bin2hex(random_bytes(16)); $p = cstaged($token); file_put_contents($p, enc_bytes($raw, 'colimp:' . $token), LOCK_EX); @chmod($p, 0600); audit('colimport_preview', 'family', '', count($prev['rows']) . ' שורות'); }
     }
@@ -62,7 +62,7 @@ page_head('ייבוא תיקי גבייה');
   <p>מעלים קובץ CSV (UTF-8). כל שורה היא תיק משפחה: התלמידות מופרדות ב-<b>;</b>, ותעריף חודשי למשפחה. חובה: <b>תלמידות</b>, <b>תעריף חודשי</b>. אופציונלי: שם משפחה, חודשים (10/12), צורת תשלום, יום גבייה, גורם משלם, הנחה, הערה.</p>
   <p class="mu">קודם תוצג תצוגה מקדימה. תלמידה שכבר בתיק גבייה לא תועבר. לא נשמר שום מספר כרטיס.</p>
   <form method="post" enctype="multipart/form-data"><?= csrf_field() ?><input type="hidden" name="act" value="preview">
-    <div class="bar"><label>קובץ CSV<input type="file" name="csv" required accept=".csv,text/csv,text/plain"></label><button>תצוגה מקדימה</button><a class="btn sec" href="collection_import.php?template=1">תבנית לדוגמה</a></div></form>
+    <div class="bar"><label>קובץ Excel או CSV<input type="file" name="csv" required accept=".xlsx,.csv,text/csv,text/plain"></label><button>תצוגה מקדימה</button><a class="btn sec" href="collection_import.php?template=1">תבנית לדוגמה</a></div></form>
 </div>
 <?php else: $ok = 0; $bad = 0; foreach ($prev['rows'] as $r) { if ($r['errors']) $bad++; else $ok++; } ?>
 <div class="card">

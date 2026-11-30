@@ -76,7 +76,8 @@ page_head('מאגר אחים');
   <label>כניסה לז׳ בשנת<select name="y"><option value="">הכול</option><?php foreach ($years as $y) echo '<option value="' . (int)$y . '"' . ($f['y'] === (string)$y ? ' selected' : '') . '>' . e(heb_school_year((int)$y)) . ' (' . (int)$y . '/' . substr((string)((int)$y + 1), 2) . ')</option>'; ?></select></label>
   <label>כבר תלמידות בעלמא<select name="sh"><option value="hide">להסתיר</option><option value="show"<?= $f['sh'] === 'show' ? ' selected' : '' ?>>להציג</option></select></label>
   <button>הצגה</button>
-  <a class="btn sec" href="leads.php?<?= e(http_build_query($back + ['csv' => 1])) ?>">ייצוא לאקסל (CSV)</a>
+  <a class="btn sec" href="leads.php?<?= e(http_build_query($back + ['csv' => 1])) ?>">ייצוא CSV</a>
+  <a class="btn sec" href="leads.php?<?= e(http_build_query($back + ['csv' => 1, 'fmt' => 'xlsx'])) ?>">ייצוא Excel</a>
 </form>
 <p class="mu"><?= count($rows) ?> רשומות</p>
 <div class="sc"><table class="ltab">

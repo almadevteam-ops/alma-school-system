@@ -211,6 +211,17 @@ page_head($fam['name']);
     <form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="act" value="card_ok"><label class="chk"><input type="checkbox" name="ok" value="1"<?= $fam['card_ok'] ? ' checked' : '' ?>> האשראי הוסדר<?= $fam['card_ok'] ? ' (' . e(date_out($fam['card_ok'])) . ')' : '' ?></label> <button class="sec">עדכון</button></form></div>
 </div>
 <?php endif; ?>
+<?php if (in_array($u['role'], ['admin', 'secretary'], true) && nedarim_ready() && nedarim_has_rc()): $rcs = nedarim_family_receipts($id); ?>
+<div class="card" id="receipts"><h2>קבלות ותשלומים (נדרים פלוס)</h2>
+  <?php if (!$rcs): ?><p class="mu">עדיין לא נמצאו תשלומים משויכים לתיק. בדף <a href="nedarim_orders.php">נדרים פלוס (גבייה)</a> אפשר למשוך עסקאות וחיובים, ואז ללחוץ "רענון קבלות ושיוך לתיקים".</p>
+  <?php else: ?><p class="mu">מהחדש לישן. הקבלות מופקות בנדרים פלוס (איזיקאונט) והקישור נפתח מהן ישירות.</p>
+  <div class="sc"><table><tr><th>תאריך</th><th>אמצעי</th><th>סכום</th><th>מס' קבלה</th><th></th></tr>
+  <?php foreach ($rcs as $x): ?><tr><td><?= $x['t'] !== '' ? e(date('d/m/Y', strtotime($x['t']))) : '' ?></td><td><?= e($x['type']) ?><?= $x['last4'] !== '' ? ' (' . e($x['last4']) . ')' : '' ?></td><td class="n"><?= e(money($x['amt'])) ?></td>
+  <td><?= $x['rc'] === '' ? '<span class="mu">אין קבלה</span>' : ($x['rc'] === '?' ? '' : e($x['rc'])) ?></td>
+  <td><?php if ($x['rc'] !== ''): ?><a class="btn sec" target="_blank" rel="noopener noreferrer" href="nedarim_receipt.php?k=<?= e($x['k']) ?>&amp;id=<?= (int)$x['id'] ?>&amp;f=<?= $id ?>">קבלה</a><?php endif; ?></td></tr>
+  <?php endforeach; ?></table></div><?php endif; ?>
+</div>
+<?php endif; ?>
 <?php if (in_array($u['role'], ['admin', 'secretary'], true) && nedarim_ready()): $nl = nedarim_links([$id])[$id] ?? []; $nw = nedarim_family_monthly($id); ?>
 <div class="card"><h2>נדרים פלוס</h2>
   <?php if (isset($_GET['nmsg'])) echo '<p class="' . (str_starts_with((string)$_GET['nmsg'], '✓') ? 'ok' : 'er') . '">' . e(mb_substr((string)$_GET['nmsg'], 0, 300)) . '</p>'; ?>

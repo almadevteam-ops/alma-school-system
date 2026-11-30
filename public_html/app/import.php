@@ -24,7 +24,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     elseif ($f['size'] > IMPORT_MAX_BYTES) $err = 'הקובץ גדול מדי.';
     elseif (!is_uploaded_file($f['tmp_name']) && !(defined('TESTING_UPLOADS') && TESTING_UPLOADS)) $err = 'קובץ לא תקין.';
     else {
-      $raw = (string)file_get_contents($f['tmp_name']);
+      try { $raw = upload_csv_text($f['tmp_name'], (string)$f['name']); } catch (Throwable $t) { $raw = ''; $err = $t->getMessage(); }
       $prev = import_parse($raw, existing_students());
       if ($prev['fatal']) { $err = $prev['fatal']; $prev = null; }
       else {
@@ -76,7 +76,7 @@ page_head('ייבוא תלמידות');
   <p class="mu">קודם תוצג תצוגה מקדימה, ורק אחרי אישור שלך יישמר משהו. תלמידה שכבר קיימת (לפי ת״ז, או שם וכיתה כשאין ת״ז) לא תוחלף אלא תדולג.</p>
   <form method="post" enctype="multipart/form-data">
     <?= csrf_field() ?><input type="hidden" name="act" value="preview">
-    <div class="bar"><label>קובץ CSV<input type="file" name="csv" required accept=".csv,text/csv,text/plain"></label><button>תצוגה מקדימה</button>
+    <div class="bar"><label>קובץ Excel או CSV<input type="file" name="csv" required accept=".xlsx,.csv,text/csv,text/plain"></label><button>תצוגה מקדימה</button>
     <a class="btn sec" href="import.php?template=1">הורדת תבנית לדוגמה</a></div>
   </form>
 </div>

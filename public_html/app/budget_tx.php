@@ -228,20 +228,15 @@ page_head('תקציב – תנועות');
   <label>יחידה<select name="unit"><?= $opt($units, $f['unit'], 'הכול') ?></select></label>
   <label>סוג<select name="type"><option value="">הכול</option><option value="out"<?= $f['type'] === 'out' ? ' selected' : '' ?>>הוצאות</option><option value="in"<?= $f['type'] === 'in' ? ' selected' : '' ?>>הכנסות</option></select></label>
   <label>מסמכים<select name="doc"><?php foreach ([''=>'הכול','ni'=>'חסרה חשבונית','nr'=>'חסרה קבלה','nb'=>'חסרים שניהם','ok'=>'יש חשבונית וקבלה'] as $k => $l) echo '<option value="' . $k . '"' . ($f['doc'] === $k ? ' selected' : '') . '>' . e($l) . '</option>'; ?></select></label>
-  <?= budget_month_select($f, 'all') ?>
+  <input type="hidden" name="month" value="<?= e($f['month'] === '' ? 'all' : $f['month']) ?>">
 </form>
-<p><b><?= (int)$tot['n'] ?></b> תנועות · הוצאות <b><?= e(budget_money0($tot['ex'])) ?></b> · הכנסות <b class="ok"><?= e(budget_money0($tot['inc'])) ?></b> · <a href="<?= e($self . (str_contains($self, '?') ? '&' : '?') . 'csv=1') ?>">ייצוא CSV (לפי הסינון)</a> · <a href="<?= e($self . (str_contains($self, '?') ? '&' : '?') . 'xpdf=1') ?>">ייצוא PDF (לפי הסינון)</a></p>
+<p><b><?= (int)$tot['n'] ?></b> תנועות · הוצאות <b><?= e(budget_money0($tot['ex'])) ?></b> · הכנסות <b class="ok"><?= e(budget_money0($tot['inc'])) ?></b> · <a href="<?= e($self . (str_contains($self, '?') ? '&' : '?') . 'csv=1') ?>">ייצוא CSV (לפי הסינון)</a> · <a href="<?= e($self . (str_contains($self, '?') ? '&' : '?') . 'csv=1&fmt=xlsx') ?>">ייצוא Excel (לפי הסינון)</a> · <a href="<?= e($self . (str_contains($self, '?') ? '&' : '?') . 'xpdf=1') ?>">ייצוא PDF (לפי הסינון)</a></p>
 <?php if ($mSum): krsort($mSum); $mk2 = array_keys($mSum); $mo = array_diff_key($keep, ['month' => 1, 'p' => 1]); $mLink = fn(string $m) => 'budget_tx.php?' . http_build_query($mo + ['month' => $m]); $ci = array_search($f['month'], $mk2, true); ?>
-<div class="mnav"><?php if ($f['month'] !== '' && $ci !== false): ?>
-  <?= $ci < count($mk2) - 1 ? '<a class="btn sec" href="' . e($mLink($mk2[$ci + 1])) . '">› ' . e(budget_month_label($mk2[$ci + 1])) . '</a>' : '' ?>
-  <b class="mcur"><?= e(budget_month_label($f['month'])) ?></b>
-  <?= $ci > 0 ? '<a class="btn sec" href="' . e($mLink($mk2[$ci - 1])) . '">' . e(budget_month_label($mk2[$ci - 1])) . ' ‹</a>' : '' ?>
-<?php else: ?><b class="mcur">כל החודשים</b><?php endif; ?></div>
 <p class="subnav"><a class="btn<?= $f['month'] === '' ? '' : ' sec' ?>" href="<?= e($mLink('all')) ?>">כל החודשים</a> <?php foreach ($mSum as $k => $m) echo '<a class="btn' . ($f['month'] === (string)$k ? '' : ' sec') . '" href="' . e($mLink((string)$k)) . '">' . e(budget_month_label((string)$k)) . ' (' . (int)$m['n'] . ')</a> '; ?></p>
 <?php endif; ?>
 <?php if ($rows): ?>
 <form method="post" class="autosave" action="<?= e($self) ?>"><?= csrf_field() ?><input type="hidden" name="act" value="save">
-<div class="bar"><span class="asv mu" role="status" aria-live="polite">שינויים בקטגוריה, בחשבונית ובקבלה נשמרים אוטומטית.</span> <label class="inl"><input type="checkbox" name="learn" value="1" checked> זכרי שיוך של תנועה שלא שויכה (לפי שם הספק) גם לפעם הבאה</label></div>
+<div class="bar"><span class="asv mu" role="status" aria-live="polite">שינויים בקטגוריה, בחשבונית ובקבלה נשמרים אוטומטית.</span> <label class="chk"><input type="checkbox" name="learn" value="1" checked> זכרי שיוך של תנועה שלא שויכה (לפי שם הספק) גם לפעם הבאה</label></div>
 <div class="card sc"><table class="txq">
 <tr><th><?= $sortLink('d', 'תאריך') ?></th><th><?= $sortLink('n', 'שם') ?></th><th>תיאור</th><th>אסמכתה</th><th><?= $sortLink('a', 'סכום') ?></th><th><?= $sortLink('c', 'קטגוריה') ?></th><th><?= $sortLink('u', 'יחידה') ?></th><th>חשבונית</th><th>קבלה</th><?= $hasPay ? '<th>שולם</th>' : '' ?><th></th></tr>
 <?php foreach ($rows as $r): $id = (int)$r['id'];

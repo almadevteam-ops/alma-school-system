@@ -45,9 +45,11 @@ const NEDARIM_PULL_GAP = 120;
 /** משיכת היסטוריית עסקאות רק מתאריך זה והלאה (תחילת שנת הלימודים). */
 const NEDARIM_FROM = '2026-09-01';
 /** משיכת עסקאות חדשות (עד $pages עמודים של 500). מחזיר [חדשות, סה"כ שנקראו, הודעה]. */
-function nedarim_pull(int $pages = 4): array {
-  $pdo = db(); $last = (int)setting_get('nedarim_last_tid', '0'); $new = 0; $seen = 0;
+function nedarim_pull(int $pages = 4, bool $rescan = false): array {
+  $pdo = db(); $stored = (int)setting_get('nedarim_last_tid', '0'); $last = $rescan ? 0 : $stored; $new = 0; $seen = 0; $rc = nedarim_has_rc(); $idx = $rc ? income_index() : [];
   $ins = $pdo->prepare('INSERT IGNORE INTO nedarim_tx (tid,tx_time,client_name,phone,zeout_enc,amount,currency,keva_id,tx_type,last4,comments,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)');
+  $rcUp = $rc ? $pdo->prepare('UPDATE nedarim_tx SET kabala_id = ?, invoice_uuid = ?, family_id = COALESCE(family_id, ?) WHERE tid = ?') : null;
+  $kfam = $rc ? $pdo->prepare("SELECT family_id FROM nedarim_keva WHERE kind = 'card' AND keva_id = ?") : null;
   for ($p = 0; $p < $pages; $p++) {
     [$ok, $j, $msg] = nedarim_call('GetHistoryJson', ['LastId' => $last > 0 ? (string)$last : '', 'MaxId' => '500']);
     if (!$ok) return [$new, $seen, $msg];
@@ -59,12 +61,67 @@ function nedarim_pull(int $pages = 4): array {
       $ins->execute([$tid, $tt, mb_substr(trim((string)($r['ClientName'] ?? '')), 0, 150), mb_substr(trim((string)($r['Phone'] ?? '')), 0, 40), $z !== '' ? enc_text($z, 'nedarim.zeout') : null,
         (float)($r['Amount'] ?? 0), (int)($r['Currency'] ?? 1), ($r['KevaId'] ?? '') !== '' ? (int)$r['KevaId'] : null, mb_substr((string)($r['TransactionType'] ?? ''), 0, 40), mb_substr((string)($r['LastNum'] ?? ''), 0, 8), mb_substr(trim((string)($r['Comments'] ?? '')), 0, 300), now()]);
       $new += $ins->rowCount();
+      if ($rc) {   // מספר קבלה, מזהה מסמך ושיוך לתיק (לפי הוראת הקבע, ובהיעדרה לפי ת"ז/טלפון/שם)
+        $kab = preg_replace('/\D/', '', strip_tags((string)($r['KabalaId'] ?? ''))); $uu = preg_replace('/[^A-Za-z0-9\-]/', '', (string)($r['InvoiceData2'] ?? '')); $fam = null;
+        if (($r['KevaId'] ?? '') !== '') { $kfam->execute([(int)$r['KevaId']]); $f0 = $kfam->fetchColumn(); if ($f0) $fam = (int)$f0; }
+        if ($fam === null && $new >= 0) { $m = income_match(['donor' => trim((string)($r['ClientName'] ?? '')), 'note' => '', 'idn' => preg_replace('/\D/', '', $z), 'phone' => trim((string)($r['Phone'] ?? '')), 'email' => ''], $idx); if (count($m) === 1) $fam = (int)$m[0]; }
+        $rcUp->execute([mb_substr($kab, 0, 20), mb_substr($uu, 0, 64), $fam, $tid]);
+      }
     }
-    setting_set('nedarim_last_tid', (string)$last, 'system');
+    if (!$rescan || $last > $stored) setting_set('nedarim_last_tid', (string)$last, 'system');
     if (count($rows) < 500) break;
   }
   setting_set('nedarim_last_pull', now(), 'system');
   return [$new, $seen, ''];
+}
+function nedarim_has_rc(): bool { static $v = null; if ($v === null) { try { $v = (bool)db()->query("SHOW COLUMNS FROM nedarim_tx LIKE 'kabala_id'")->fetch(); } catch (Throwable $t) { $v = false; } } return $v; }
+
+/** משיכת חיובי הוראות הקבע הבנקאיות (מס"ב) מתחילת השנה, ושיוכם לתיק לפי ההוראה. מחזיר [חדשים, הודעה]. */
+function nedarim_pull_masav(): array {
+  $pdo = db(); try { $pdo->query('SELECT 1 FROM nedarim_masav_tx LIMIT 1'); } catch (Throwable $t) { return [0, '']; }
+  [$ok, $j, $msg] = nedarim_call('GetMasavHistoryNew', ['From' => date('d/m/Y', strtotime(NEDARIM_FROM)), 'To' => date('d/m/Y')], 'Masav3', true);
+  if (!$ok) return [0, $msg];
+  $kfam = $pdo->prepare("SELECT family_id FROM nedarim_keva WHERE kind = 'bank' AND keva_id = ?");
+  $up = $pdo->prepare('INSERT INTO nedarim_masav_tx (hid,keva_id,client_name,tx_date,amount,tx_type,family_id,created_at) VALUES (?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE keva_id=VALUES(keva_id), client_name=VALUES(client_name), tx_date=VALUES(tx_date), amount=VALUES(amount), tx_type=VALUES(tx_type), family_id=COALESCE(nedarim_masav_tx.family_id, VALUES(family_id))');
+  $n = 0; $txt = fn($v, int $l) => mb_substr(trim(preg_replace('/\s+/u', ' ', strip_tags((string)$v))), 0, $l);
+  foreach (nedarim_rows((array)$j) as $r) {
+    $hid = (string)($r['DT_RowId'] ?? ''); if (!ctype_digit($hid) || (int)$hid <= 0) continue;   // רק שורות היסטוריה אמיתיות (לא קבצי שידור ממתינים)
+    $kid = (int)($r['2'] ?? 0); $fam = null; if ($kid > 0) { $kfam->execute([$kid]); $f0 = $kfam->fetchColumn(); if ($f0) $fam = (int)$f0; }
+    $d = nedarim_time((string)($r['4'] ?? '')); $up->execute([(int)$hid, $kid > 0 ? $kid : null, $txt($r['3'] ?? '', 150), $d ? substr($d, 0, 10) : null, (float)preg_replace('/[^\d.\-]/', '', (string)($r['5'] ?? '0')), $txt($r['6'] ?? '', 60), $fam, now()]); $n++;
+  }
+  return [$n, ''];
+}
+
+/** קישור לצפייה בקבלה. $kind: card (מזהה עסקה) | bank (מזהה שורת חיוב). מחזיר [קישור|null, הודעת שגיאה]. */
+function nedarim_receipt_link(string $kind, int $id): array {
+  $pdo = db();
+  if ($kind === 'card') {
+    $q = $pdo->prepare('SELECT kabala_id, invoice_uuid FROM nedarim_tx WHERE tid = ?'); $q->execute([$id]); $r = $q->fetch();
+    if (!$r) return [null, 'העסקה לא נמצאה.'];
+    if ($r['invoice_uuid'] !== '') return ['https://files.ezcount.co.il/front/documents/get/' . rawurlencode((string)$r['invoice_uuid']), ''];
+    if ($r['kabala_id'] === '' || $r['kabala_id'] === '0') return [null, 'לא הופקה קבלה לעסקה הזו.'];
+    [$ok, $j, $m] = nedarim_call('ShowInvoice', ['TransactionId' => (string)$id], 'Tamal3', true);
+  } else {
+    $q = $pdo->prepare('SELECT hid FROM nedarim_masav_tx WHERE hid = ?'); $q->execute([$id]); if (!$q->fetch()) return [null, 'החיוב לא נמצא.'];
+    [$ok, $j, $m] = nedarim_call('ShowInvoice', ['MasavTransactionId' => (string)$id], 'Tamal3', true);
+  }
+  if (!$ok) return [null, $m !== '' ? $m : 'נדרים פלוס לא החזירה קישור לקבלה.'];
+  $l = trim((string)($j['Message'] ?? ''));
+  $h = strtolower((string)parse_url($l, PHP_URL_HOST));
+  if (!preg_match('~^https://~i', $l) || !$h || !preg_match('~(^|\.)(ezcount\.co\.il|matara\.pro)$~', $h)) return [null, $l !== '' ? mb_substr(strip_tags($l), 0, 160) : 'לא התקבל קישור לקבלה.'];
+  return [$l, ''];
+}
+/** הקבלות והתשלומים של תיק, מהחדש לישן (אשראי ומס"ב). */
+function nedarim_family_receipts(int $fid): array {
+  $o = [];
+  try {
+    $q = db()->prepare("SELECT tid, tx_time, amount, tx_type, last4, kabala_id, invoice_uuid, keva_id FROM nedarim_tx WHERE family_id = ? AND amount <> 0 AND (tx_time >= '" . NEDARIM_FROM . "' OR tx_time IS NULL)"); $q->execute([$fid]);
+    foreach ($q->fetchAll() as $r) $o[] = ['k' => 'card', 'id' => (int)$r['tid'], 't' => (string)$r['tx_time'], 'amt' => (float)$r['amount'], 'type' => $r['keva_id'] ? 'הוראת קבע באשראי' : 'אשראי', 'last4' => (string)$r['last4'], 'rc' => ($r['kabala_id'] !== '' && $r['kabala_id'] !== '0') || $r['invoice_uuid'] !== '' ? ($r['kabala_id'] !== '' ? (string)$r['kabala_id'] : '✓') : ''];
+    $q = db()->prepare('SELECT hid, tx_date, amount, tx_type FROM nedarim_masav_tx WHERE family_id = ?'); $q->execute([$fid]);
+    foreach ($q->fetchAll() as $r) $o[] = ['k' => 'bank', 'id' => (int)$r['hid'], 't' => (string)$r['tx_date'], 'amt' => (float)$r['amount'], 'type' => 'הוראת קבע בנקאית' . ($r['tx_type'] !== '' ? ' · ' . $r['tx_type'] : ''), 'last4' => '', 'rc' => '?'];
+  } catch (Throwable $t) { return []; }
+  usort($o, fn($a, $b) => strcmp($b['t'], $a['t']) ?: $b['id'] <=> $a['id']);
+  return $o;
 }
 
 /** משיכת הוראות הקבע (אשראי ובנקאית) ושיוך אוטומטי לתיק משפחה כשיש התאמה חד-משמעית (ת"ז/טלפון/מייל + שם). קישור שנקבע ידנית לא נדרס. */

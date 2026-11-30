@@ -127,7 +127,8 @@ page_head('גבייה');
   <label>צורת תשלום<select name="m"><option value="">הכל</option><?php foreach (PAY_METHODS as $k => $v) echo '<option value="' . $k . '"' . ($mm === $k ? ' selected' : '') . '>' . e($v) . '</option>'; ?></select></label>
   <button>OK</button>
   <a class="btn sec<?= ($q !== '' || $f !== 'all' || $mm !== '' || $kind !== '' || $min > 0 || $sort !== ($view === 'calls' ? 'late' : 'name')) ? ' hot' : '' ?>" href="collection.php?v=<?= e($view) ?>" title="איפוס כל הסינונים והמיונים">↺ איפוס</a>
-  <a class="btn sec" href="collection.php?<?= e(http_build_query(['q' => $q, 'f' => $f, 'm' => $mm, 'k' => $kind, 'min' => $min ?: '', 's' => $sort, 'export' => 1])) ?>">ייצוא לאקסל (CSV)</a>
+  <a class="btn sec" href="collection.php?<?= e(http_build_query(['q' => $q, 'f' => $f, 'm' => $mm, 'k' => $kind, 'min' => $min ?: '', 's' => $sort, 'export' => 1])) ?>">ייצוא CSV</a>
+  <a class="btn sec" href="collection.php?<?= e(http_build_query(['q' => $q, 'f' => $f, 'm' => $mm, 'k' => $kind, 'min' => $min ?: '', 's' => $sort, 'export' => 1, 'fmt' => 'xlsx'])) ?>">ייצוא Excel</a>
   <?php if ($u['role'] === 'admin') echo '<a class="btn sec" href="collection_import.php">ייבוא תיקי גבייה</a><a class="btn sec" href="payments_import.php">ייבוא תשלומים</a>'; ?>
 </form>
 <?php

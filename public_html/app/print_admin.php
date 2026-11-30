@@ -55,8 +55,8 @@ page_head('הדפסות');
     <p class="mu">אם Windows שואל "להפעיל בכל זאת?" מאשרים. אחרי ההתקנה אפשר למחוק את הקובץ.</p>
     <details><summary>התקנה ידנית (לא נדרש)</summary><p>המפתח (מוצג פעם אחת): <code class="key" dir="ltr"><?= e($newKey) ?></code></p><p>כתובת השרת לסוכן: <code dir="ltr"><?= e($base) ?></code></p></details>
   <?php endif; ?>
-  <form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="act" value="newkey"><button class="sec">יצירת מפתח חדש לסוכן</button></form>
-  <p class="mu">ההתקנה במחשב בבית הספר: יוצרים מפתח, מורידים את קובץ ההתקנה ומריצים אותו. יצירת מפתח חדש מנתקת את הסוכן הקודם עד שמעדכנים בו את המפתח.</p>
+  <form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="act" value="newkey"><button class="sec">התקנה / חיבור מחדש של התחנה</button></form>
+  <p class="mu">ההתקנה במחשב בבית הספר: לוחצים על הכפתור, מורידים את קובץ ההתקנה ומריצים אותו. אותו דבר עושים כשצריך לחבר את התחנה מחדש (אחרי תקלה או החלפת מחשב). יצירת מפתח חדש מנתקת את הסוכן הקודם עד שמעדכנים בו את המפתח.</p>
 </div>
 <form method="post" class="card"><?= csrf_field() ?><input type="hidden" name="act" value="quota">
   <h2>מכסת עמודים חודשית</h2>
