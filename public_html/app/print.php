@@ -21,14 +21,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   }
 }
 $quota = print_quota_of($uid); $used = print_used($uid); $left = max(0, $quota - $used); $pc = $quota > 0 ? min(100, (int)round($used / $quota * 100)) : 100;
-$age = print_agent_age(); $agentOk = $age !== null && $age < 300;
+$stn = print_station_for($uid);
 $q = db()->prepare('SELECT * FROM print_jobs WHERE user_id = ? ORDER BY id DESC LIMIT 25'); $q->execute([$uid]); $jobs = $q->fetchAll();
 page_head('הדפסות');
 ?>
 <h1>הדפסות</h1>
 <?php print_tabs('print.php'); ?>
 <?php if ($msg) echo '<p class="ok">' . e($msg) . '</p>'; if ($err) echo '<p class="er">' . e($err) . '</p>'; ?>
-<?php if (!$agentOk): ?><p class="aptn">תחנת ההדפסה בבית הספר לא מחוברת כרגע. אפשר לשלוח, וההדפסה תתבצע ברגע שהיא תתחבר.</p><?php endif; ?>
+<?php print_station_note($stn); ?>
 <div class="card prq">
   <div class="prh"><b>מכסת עמודים החודש</b><span class="mu">נוצלו <?= $used ?> מתוך <?= $quota ?> · נשארו <b><?= $left ?></b></span></div>
   <svg class="pbar<?= $pc >= 90 ? ' hot' : '' ?>" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="bg" width="100" height="8"/><rect class="fg" width="<?= $pc ?>" height="8"/></svg>

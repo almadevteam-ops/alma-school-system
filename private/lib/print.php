@@ -11,7 +11,7 @@ const PRINT_STATUS = ['queued' => 'ממתינה', 'printing' => 'מודפסת ע
 const PRINT_STUCK_MIN = 15;
 
 function print_ready(): bool {
-  try { return (bool)db()->query("SHOW TABLES LIKE 'print_jobs'")->fetchColumn(); } catch (Throwable $t) { return false; }
+  try { return (bool)db()->query("SHOW TABLES LIKE 'print_stations'")->fetchColumn(); } catch (Throwable $t) { return false; }
 }
 function print_default_quota(): int { return max(0, (int)setting_get('print_quota_default', '300')); }
 /** מכסה חודשית של משתמשת: ערך אישי, ואם אין אז ברירת המחדל. */
@@ -24,7 +24,6 @@ function print_used(int $uid): int {
   $q = db()->prepare("SELECT COALESCE(SUM(pages * copies), 0) FROM print_jobs WHERE user_id = ? AND created_at >= ? AND status IN ('queued','printing','done')");
   $q->execute([$uid, date('Y-m-01 00:00:00')]); return (int)$q->fetchColumn();
 }
-/** כמה זמן עבר מאז שהסוכן פנה למערכת לאחרונה (בשניות), או null אם מעולם לא. */
 function print_agent_age(): ?int { $t = (int)setting_get('print_agent_seen', '0'); return $t > 0 ? time() - $t : null; }
 
 /**
@@ -71,9 +70,10 @@ function print_submit(array $f, int $uid, int $copies, bool $duplex, string $pap
   $stored = bin2hex(random_bytes(16)); $path = PRIV . '/storage/' . $stored . '.bin';
   if (file_put_contents($path, enc_bytes($plain, 'print:' . $stored), LOCK_EX) === false) return [0, 'שמירת הקובץ נכשלה.'];
   @chmod($path, 0600);
+  $st = print_station_for($uid, $by);
   try {
-    db()->prepare('INSERT INTO print_jobs (user_id, by_user_id, orig_name, stored, size, pages, copies, duplex, paper, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-      ->execute([$uid, ($by !== null && $by !== $uid) ? $by : null, clean_name((string)$f['name']), $stored, $size, $pages, $copies, $duplex ? 1 : 0, $paper, 'queued', now()]);
+    db()->prepare('INSERT INTO print_jobs (station_id, user_id, by_user_id, orig_name, stored, size, pages, copies, duplex, paper, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+      ->execute([$st ? (int)$st['id'] : null, $uid, ($by !== null && $by !== $uid) ? $by : null, clean_name((string)$f['name']), $stored, $size, $pages, $copies, $duplex ? 1 : 0, $paper, 'queued', now()]);
   } catch (Throwable $t) { @unlink($path); throw $t; }
   return [(int)db()->lastInsertId(), ''];
 }
@@ -106,7 +106,7 @@ function print_housekeeping(): void {
 /** לשוניות אזור "הדפסות": שליחה, כרטיסי מורות ודשבורדים (מנהלת ומזכירות), וניהול (מנהלת בלבד). */
 function print_tabs(string $cur): void {
   $u = user(); if (!$u || !in_array($u['role'], ['admin', 'secretary'], true)) return;
-  $tabs = ['print.php' => 'שליחה להדפסה', 'print_teachers.php' => 'כרטיסי מורות', 'print_dash.php' => 'דשבורדים חודשיים'];
+  $tabs = ['print.php' => 'שליחה להדפסה', 'print_teachers.php' => 'כרטיסי מורות', 'print_dash.php' => 'דשבורדים חודשיים', 'print_log.php' => 'כל ההדפסות'];
   if ($u['role'] === 'admin') $tabs['print_admin.php'] = 'מדפסת, מכסות ויומן';
   echo '<nav class="prtabs" aria-label="הדפסות">';
   foreach ($tabs as $f => $l) echo '<a href="' . $f . '"' . ($f === $cur ? ' class="on" aria-current="page"' : '') . '>' . e($l) . '</a>';
@@ -166,6 +166,21 @@ function print_jobs_table(array $jobs, bool $cancel = true): void {
   }
   echo '</table>';
 }
-/** המדפסות שהסוכן דיווח עליהן (שמות), והמדפסת שנבחרה. */
-function print_printers(): array { $j = json_decode(setting_get('print_printers', '[]'), true); return is_array($j) ? array_values(array_filter($j, 'is_string')) : []; }
-function print_printer_chosen(): string { return setting_get('print_printer', ''); }
+/** תחנות הדפסה (מחשב + מדפסת). */
+function print_stations(): array { try { return db()->query('SELECT s.*, u.display_name owner_name FROM print_stations s LEFT JOIN users u ON u.id = s.owner_id ORDER BY s.is_default DESC, s.id')->fetchAll(); } catch (Throwable $t) { return []; } }
+function print_station_get(int $id): ?array { $q = db()->prepare('SELECT * FROM print_stations WHERE id = ?'); $q->execute([$id]); return $q->fetch() ?: null; }
+/** התחנה שבה מודפסת עבודה של $uid שנשלחה ע"י $by: התחנה של השולחת, ואם אין לה אז תחנת ברירת המחדל. */
+function print_station_for(int $uid, ?int $by = null): ?array {
+  foreach (array_unique([$by ?? $uid, $uid]) as $x) { $q = db()->prepare('SELECT * FROM print_stations WHERE owner_id = ? ORDER BY id LIMIT 1'); $q->execute([$x]); if ($r = $q->fetch()) return $r; }
+  return db()->query('SELECT * FROM print_stations ORDER BY is_default DESC, id LIMIT 1')->fetch() ?: null;
+}
+/** שניות מאז הפנייה האחרונה של התחנה, או null אם מעולם לא. */
+function print_station_age(?array $s): ?int { $t = (int)($s['seen_at'] ?? 0); return $t > 0 ? time() - $t : null; }
+function print_station_ok(?array $s): bool { $a = print_station_age($s); return $a !== null && $a < 300; }
+function print_station_printers(?array $s): array { $j = json_decode((string)($s['printers'] ?? '[]'), true); return is_array($j) ? array_values(array_filter($j, 'is_string')) : []; }
+/** הודעת מצב התחנה למי ששולחת הדפסה. */
+function print_station_note(?array $s): void {
+  if (!$s) { echo '<p class="aptn">עוד לא הוגדרה תחנת הדפסה. המנהלת מוסיפה תחנה בדף "מדפסת, מכסות ויומן".</p>'; return; }
+  if (!print_station_ok($s)) echo '<p class="aptn">תחנת ההדפסה "' . e($s['name']) . '" לא מחוברת כרגע. אפשר לשלוח, וההדפסה תתבצע ברגע שהיא תתחבר.</p>';
+  else echo '<p class="mu">מדפיסה בתחנה: ' . e($s['name']) . '.</p>';
+}

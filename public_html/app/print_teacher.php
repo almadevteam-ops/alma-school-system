@@ -17,12 +17,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       redirect('print_teacher.php?id=' . $tid . '&msg=' . rawurlencode('נשלח להדפסה בשם ' . $t['display_name'] . ' (' . $j['pages'] . ' עמודים). המכונה בבית הספר תדפיס בדקות הקרובות.'));
     }
     $err = $e;
+  } elseif ($act === 'quota') {
+    $v = trim((string)($_POST['quota'] ?? ''));
+    db()->prepare('UPDATE users SET print_quota = ? WHERE id = ?')->execute([$v === '' ? null : max(0, min(100000, (int)$v)), $tid]);
+    audit('print_quota', 'print', (string)$tid, $t['display_name'] . ': ' . ($v === '' ? 'ברירת מחדל' : (int)$v)); $msg = $v === '' ? 'המכסה חזרה לברירת המחדל.' : 'המכסה נשמרה.';
   } elseif ($act === 'cancel') {
     if (print_cancel((int)($_POST['id'] ?? 0), $tid)) { audit('print_cancel', 'print', (string)(int)$_POST['id'], 'מכרטיס ' . $t['display_name']); $msg = 'ההדפסה בוטלה.'; } else $err = 'אי אפשר לבטל: ההדפסה כבר התחילה או הסתיימה.';
   }
 }
 $quota = print_quota_of($tid); $used = print_used($tid); $left = max(0, $quota - $used); $pc = $quota > 0 ? min(100, (int)round($used / $quota * 100)) : 100;
-$age = print_agent_age(); $agentOk = $age !== null && $age < 300;
+$stn = print_station_for($tid, (int)$u['id']);
 $from = $ym . '-01 00:00:00'; $to = date('Y-m-d H:i:s', strtotime($from . ' +1 month'));
 $q = db()->prepare('SELECT j.*, b.display_name by_name FROM print_jobs j LEFT JOIN users b ON b.id = j.by_user_id WHERE j.user_id = ? AND j.created_at >= ? AND j.created_at < ? ORDER BY j.id DESC LIMIT 100'); $q->execute([$tid, $from, $to]); $jobs = $q->fetchAll();
 page_head('כרטיס מורה: ' . $t['display_name']);
@@ -32,10 +36,13 @@ page_head('כרטיס מורה: ' . $t['display_name']);
 <p><a href="print_teachers.php">→ כל המורות</a></p>
 <h2>כרטיס מורה: <?= e($t['display_name']) ?></h2>
 <?php if ($msg) echo '<p class="ok">' . e($msg) . '</p>'; if ($err) echo '<p class="er">' . e($err) . '</p>'; ?>
-<?php if (!$agentOk): ?><p class="aptn">תחנת ההדפסה בבית הספר לא מחוברת כרגע. אפשר לשלוח, וההדפסה תתבצע ברגע שהיא תתחבר.</p><?php endif; ?>
+<?php print_station_note($stn); ?>
 <div class="card prq">
   <div class="prh"><b>מכסת עמודים החודש</b><span class="mu">נוצלו <?= $used ?> מתוך <?= $quota ?> · נשארו <b><?= $left ?></b></span></div>
   <svg class="pbar<?= $pc >= 90 ? ' hot' : '' ?>" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="bg" width="100" height="8"/><rect class="fg" width="<?= $pc ?>" height="8"/></svg>
+  <form method="post" class="bar"><?= csrf_field() ?><input type="hidden" name="act" value="quota"><input type="hidden" name="id" value="<?= $tid ?>">
+    <label>מכסה חודשית אישית (עמודים)<input type="number" name="quota" min="0" max="100000" value="<?= db()->query('SELECT print_quota FROM users WHERE id = ' . $tid)->fetchColumn() ?? '' ?>" placeholder="<?= print_default_quota() ?>"></label>
+    <button class="sec">שמירת מכסה</button> <span class="mu">ריק = ברירת המחדל (<?= print_default_quota() ?>). המורה עצמה לא יכולה לשנות את המכסה.</span></form>
 </div>
 <form method="post" enctype="multipart/form-data" class="card prf"><?= csrf_field() ?><?= once_field('print') ?><input type="hidden" name="act" value="send"><input type="hidden" name="id" value="<?= $tid ?>">
   <h3 class="wide">הדפסה בשם <?= e($t['display_name']) ?></h3>
