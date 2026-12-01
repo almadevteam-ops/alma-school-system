@@ -71,7 +71,7 @@ function mail_step(int $id): array {
   $t0 = time();
   foreach ($q->fetchAll() as $r) {
     if (time() - $t0 > 20) break;
-    $good = send_mail((string)$r['email'], mail_fill((string)$m['subject'], (string)$r['names'], (float)$r['balance']), mail_fill((string)$m['body'], (string)$r['names'], (float)$r['balance']));
+    $good = send_mail((string)$r['email'], mail_fill((string)$m['subject'], (string)$r['names'], (float)$r['balance']), mail_fill((string)$m['body'], (string)$r['names'], (float)$r['balance']), [], 'office');
     if ($good) $ok->execute([now(), $r['id']]); else $bad->execute([mb_substr(mail_last_error(), 0, 190), $r['id']]);
     usleep(150000);
   }

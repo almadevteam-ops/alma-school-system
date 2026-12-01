@@ -75,7 +75,7 @@ function doc_send(array $tpl, array $stu, int $ys, string $to, string $subject =
   $to = trim($to); if (!filter_var($to, FILTER_VALIDATE_EMAIL)) return [false, 'כתובת מייל לא תקינה'];
   $date ??= date('d/m/Y'); $pdf = doc_pdf($tpl, $stu, $ys, $date);
   $subject = $subject !== '' ? doc_fill($subject, $stu, $ys, $date) : doc_default_subject($tpl, $stu); $msg = $msg !== '' ? doc_fill($msg, $stu, $ys, $date) : doc_default_msg($tpl, $stu);
-  $ok = send_mail($to, $subject, $msg, [['name' => doc_filename($tpl, $stu), 'type' => 'application/pdf', 'data' => $pdf]]);
+  $ok = send_mail($to, $subject, $msg, [['name' => doc_filename($tpl, $stu), 'type' => 'application/pdf', 'data' => $pdf]], 'office');
   if (!$ok) return [false, mb_substr(mail_last_error() ?: 'השליחה נכשלה', 0, 190)];
   if ($hist > 0) db()->prepare("UPDATE doc_history SET sent_to = LEFT(CONCAT(IF(sent_to = '', '', CONCAT(sent_to, ', ')), ?), 400) WHERE id = ?")->execute([$to, $hist]);
   else doc_record($stu, $tpl, $ys, $by, $to, $date);

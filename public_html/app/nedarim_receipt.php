@@ -22,7 +22,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   else {
     [$pdf, $pe] = nedarim_receipt_pdf($link);
     if ($pdf === null) $merr = $pe;
-    elseif (send_mail($to, 'קבלה על שכר לימוד – עלמא', "שלום,\nמצורפת הקבלה על התשלום" . ($names !== '' ? ' עבור שכר הלימוד של ' . $names : '') . ".\nתודה,\nעלמא", [['name' => $fname, 'type' => 'application/pdf', 'data' => $pdf]])) {
+    elseif (send_mail($to, 'קבלה על שכר לימוד – עלמא', "שלום,\nמצורפת הקבלה על התשלום" . ($names !== '' ? ' עבור שכר הלימוד של ' . $names : '') . ".\nתודה,\nמזכירות עלמא", [['name' => $fname, 'type' => 'application/pdf', 'data' => $pdf]], 'office')) {
       audit('nedarim_receipt_mail', 'nedarim', (string)$id, ($k === 'bank' ? 'מס"ב' : 'אשראי') . ($fid ? " תיק $fid" : '')); $msg = 'הקבלה נשלחה במייל אל ' . $to . '.';
     } else $merr = 'השליחה נכשלה: ' . (mail_last_error() ?: 'שגיאה לא ידועה') . '.';
   }

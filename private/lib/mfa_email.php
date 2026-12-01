@@ -13,19 +13,35 @@ function mfa_code_hash(string $code): string { return hash_hmac('sha256', $code,
 $GLOBALS['MAIL_ERR'] = '';
 function mail_last_error(): string { return (string)$GLOBALS['MAIL_ERR']; }
 /** בניית הודעת MIME מלאה (כולל קבצים מצורפים: [['name'=>, 'type'=>, 'data'=>]]). */
-function mail_build(string $from, string $to, string $subject, string $body, array $attach = []): string {
-  $h = "From: =?UTF-8?B?" . base64_encode('עלמא') . "?= <$from>\r\nTo: <$to>\r\nSubject: =?UTF-8?B?" . base64_encode($subject) . "?=\r\nDate: " . date('r') . "\r\nMessage-ID: <" . bin2hex(random_bytes(10)) . '@' . (string)cfg('host', 'localhost') . ">\r\nMIME-Version: 1.0\r\n";
+function mail_build(string $from, string $to, string $subject, string $body, array $attach = [], string $name = 'עלמא', string $reply = ''): string {
+  $h = "From: =?UTF-8?B?" . base64_encode($name) . "?= <$from>\r\n" . ($reply !== '' ? "Reply-To: <$reply>\r\n" : '') . "To: <$to>\r\nSubject: =?UTF-8?B?" . base64_encode($subject) . "?=\r\nDate: " . date('r') . "\r\nMessage-ID: <" . bin2hex(random_bytes(10)) . '@' . (string)cfg('host', 'localhost') . ">\r\nMIME-Version: 1.0\r\n";
   if (!$attach) return $h . "Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($body));
   $b = 'alma_' . bin2hex(random_bytes(8));
   $m = $h . "Content-Type: multipart/mixed; boundary=\"$b\"\r\n\r\n--$b\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($body));
   foreach ($attach as $a) { $n = '=?UTF-8?B?' . base64_encode((string)$a['name']) . '?='; $m .= "--$b\r\nContent-Type: " . ($a['type'] ?? 'application/octet-stream') . "; name=\"$n\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"$n\"\r\n\r\n" . chunk_split(base64_encode((string)$a['data'])); }
   return $m . "--$b--\r\n";
 }
+/** פרופיל שליחה. system: החשבון הטכני (קודי כניסה, התראות ותזכורות פנימיות, כמו תמיד). office: כתובת בית הספר, למסמכים, קבלות ודיוור להורים (אם הוגדרה כתובת; אחרת כמו system). */
+function mail_profile(string $which = 'system'): array {
+  $secure = (string)cfg('smtp_secure', 'ssl'); $user = (string)cfg('smtp_user', '');
+  $sys = ['host' => (string)cfg('smtp_host', ''), 'secure' => $secure, 'port' => (int)cfg('smtp_port', $secure === 'tls' ? 587 : 465), 'user' => $user, 'pass' => (string)cfg('smtp_pass', ''),
+    'from' => (string)cfg('mail_from', $user !== '' ? $user : 'noreply@' . (string)cfg('host', 'localhost')), 'name' => 'עלמא', 'reply' => '', 'own' => false];
+  if ($which !== 'office') return $sys;
+  try { $o = json_decode(setting_get('office_mail', ''), true); } catch (Throwable $t) { $o = null; }
+  if (!is_array($o)) return $sys;
+  $addr = trim((string)($o['from'] ?? '')); $name = trim((string)($o['name'] ?? '')) ?: 'מזכירות עלמא';
+  if (!filter_var($addr, FILTER_VALIDATE_EMAIL)) return ['name' => $name] + $sys;
+  $pass = ((string)($o['pass'] ?? '') !== '') ? (string)(dec_text((string)$o['pass'], 'office.mail') ?? '') : '';
+  if ($pass === '') return ['name' => $name, 'reply' => $addr] + $sys;   // אין סיסמה: ההודעה יוצאת מהחשבון הטכני, והתשובות מגיעות למזכירות
+  $sec = (string)($o['secure'] ?? '') ?: ($sys['secure'] ?: 'ssl'); $host = (string)($o['host'] ?? '') ?: ($sys['host'] ?: 'smtp.gmail.com');
+  return ['host' => $host, 'secure' => $sec, 'port' => (int)($o['port'] ?? 0) ?: ($sec === 'tls' ? 587 : 465), 'user' => (string)($o['user'] ?? '') ?: $addr, 'pass' => $pass, 'from' => $addr, 'name' => $name, 'reply' => $addr, 'own' => true];
+}
 /** שליחת SMTP פשוטה (Gmail: smtp.gmail.com, סיסמת אפליקציה). smtp_secure: ssl (465) | tls (587) | none. */
-function smtp_send(string $to, string $subject, string $body, array $attach = []): bool {
+function smtp_send(string $to, string $subject, string $body, array $attach = [], ?array $pf = null): bool {
+  $pf ??= mail_profile('system');
   if (is_test_env()) { $GLOBALS['MAIL_ERR'] = 'חסום בסביבת בדיקות'; return false; }
-  $host = (string)cfg('smtp_host'); $secure = (string)cfg('smtp_secure', 'ssl'); $port = (int)cfg('smtp_port', $secure === 'tls' ? 587 : 465);
-  $user = (string)cfg('smtp_user', ''); $pass = (string)cfg('smtp_pass', ''); $from = (string)cfg('mail_from', $user);
+  $host = (string)$pf['host']; $secure = (string)$pf['secure']; $port = (int)$pf['port'];
+  $user = (string)$pf['user']; $pass = (string)$pf['pass']; $from = (string)$pf['from'];
   $fail = function (string $m) use (&$fp): bool { $GLOBALS['MAIL_ERR'] = $m; if (is_resource($fp)) @fclose($fp); return false; };
   $fp = null; $errno = 0; $errstr = '';
   $fp = @stream_socket_client(($secure === 'ssl' ? 'ssl://' : 'tcp://') . $host . ':' . $port, $errno, $errstr, 12);
@@ -48,12 +64,12 @@ function smtp_send(string $to, string $subject, string $body, array $attach = []
   $r = $cmd('MAIL FROM:<' . $from . '>', [250]); if (!$r[0]) return $fail('MAIL FROM: ' . $r[1]);
   $r = $cmd('RCPT TO:<' . $to . '>', [250, 251]); if (!$r[0]) return $fail('RCPT: ' . $r[1]);
   $r = $cmd('DATA', [354]); if (!$r[0]) return $fail('DATA: ' . $r[1]);
-  $msg = mail_build($from, $to, $subject, $body, $attach);
+  $msg = mail_build($from, $to, $subject, $body, $attach, (string)$pf['name'], (string)$pf['reply']);
   fwrite($fp, $msg . "\r\n.\r\n"); [$code, $txt] = $rd();
   if ($code !== 250) return $fail('השליחה נדחתה: ' . $code . ' ' . mb_substr($txt, 0, 120));
   $cmd('QUIT', [221]); @fclose($fp); return true;
 }
-function send_mail(string $to, string $subject, string $body, array $attach = []): bool {
+function send_mail(string $to, string $subject, string $body, array $attach = [], string $profile = 'system'): bool {
   $GLOBALS['MAIL_ERR'] = '';
   if (!filter_var($to, FILTER_VALIDATE_EMAIL) || preg_match('/[\r\n]/', $to)) { $GLOBALS['MAIL_ERR'] = 'כתובת לא תקינה'; return false; }
   if (is_test_env()) {   // סביבת בדיקות: שום מייל לא יוצא. ההודעה נשמרת ונראית ב"תיבת דואר בדיקות"
@@ -61,10 +77,11 @@ function send_mail(string $to, string $subject, string $body, array $attach = []
     return file_put_contents(PRIV . '/storage/test_mail.log', json_encode(['at' => date('Y-m-d H:i:s'), 'to' => $to, 'subject' => $subject, 'body' => $body, 'att' => array_map(fn($a) => (string)($a['name'] ?? ''), $attach)], JSON_UNESCAPED_UNICODE) . "\n", FILE_APPEND | LOCK_EX) !== false;
   }
   if (cfg('mail_transport', 'mail') === 'file') { foreach ($attach as $a) { @mkdir(PRIV . '/storage/mail_att', 0700, true); @file_put_contents(PRIV . '/storage/mail_att/' . preg_replace('/[^\w.\-]/u', '_', $to) . '_' . preg_replace('/[^\w.\-]/', '_', (string)$a['name']), (string)$a['data']); } return file_put_contents(PRIV . '/storage/mail.log', json_encode(['to' => $to, 'subject' => $subject, 'body' => $body, 'attach' => array_map(fn($a) => $a['name'] . ' (' . strlen((string)$a['data']) . ')', $attach)], JSON_UNESCAPED_UNICODE) . "\n", FILE_APPEND | LOCK_EX) !== false; }
-  if (cfg('smtp_host')) return smtp_send($to, $subject, $body, $attach);
-  $from = (string)cfg('mail_from', 'noreply@' . (string)cfg('host', 'localhost'));
-  if ($attach) { $full = mail_build($from, $to, $subject, $body, $attach); [$hd, $bd] = explode("\r\n\r\n", $full, 2); $hd = preg_replace('/^(To|Subject): .*\r\n/m', '', $hd . "\r\n"); $ok = @mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', $bd, rtrim($hd), '-f' . $from); if (!$ok) $GLOBALS['MAIL_ERR'] = 'שרת הדואר של האחסון סירב.'; return $ok; }
-  $h = "From: עלמא <$from>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\nX-Auto-Response-Suppress: All";
+  $pf = mail_profile($profile);
+  if ($pf['host'] !== '') return smtp_send($to, $subject, $body, $attach, $pf);
+  $from = (string)$pf['from'];
+  if ($attach) { $full = mail_build($from, $to, $subject, $body, $attach, (string)$pf['name'], (string)$pf['reply']); [$hd, $bd] = explode("\r\n\r\n", $full, 2); $hd = preg_replace('/^(To|Subject): .*\r\n/m', '', $hd . "\r\n"); $ok = @mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', $bd, rtrim($hd), '-f' . $from); if (!$ok) $GLOBALS['MAIL_ERR'] = 'שרת הדואר של האחסון סירב.'; return $ok; }
+  $h = "From: =?UTF-8?B?" . base64_encode((string)$pf['name']) . "?= <$from>\r\n" . ($pf['reply'] !== '' ? "Reply-To: <{$pf['reply']}>\r\n" : '') . "MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\nX-Auto-Response-Suppress: All";
   $ok = @mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', $body, $h, '-f' . $from);
   if (!$ok) $GLOBALS['MAIL_ERR'] = 'שרת הדואר של האחסון סירב.';
   return $ok;

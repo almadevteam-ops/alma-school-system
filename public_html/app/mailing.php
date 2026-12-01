@@ -39,7 +39,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     elseif (preg_match('/[\r\n]/', $subj)) $err = 'הנושא חייב להיות שורה אחת.';
     elseif ($act === 'test') {
       if (!filter_var($to, FILTER_VALIDATE_EMAIL)) $err = 'נא להזין כתובת מייל תקינה לבדיקה.';
-      elseif (send_mail($to, '[בדיקה] ' . mail_fill($subj, 'שם תלמידה לדוגמה', 450.0), mail_fill($body, 'שם תלמידה לדוגמה', 450.0))) { audit('mailing_test', 'mailing', '', mfa_mask($to)); $msg = 'מייל בדיקה נשלח אל ' . $to . ' (כדאי לבדוק גם בספאם).'; }
+      elseif (send_mail($to, '[בדיקה] ' . mail_fill($subj, 'שם תלמידה לדוגמה', 450.0), mail_fill($body, 'שם תלמידה לדוגמה', 450.0), [], 'office')) { audit('mailing_test', 'mailing', '', mfa_mask($to)); $msg = 'מייל בדיקה נשלח אל ' . $to . ' (כדאי לבדוק גם בספאם).'; }
       else $err = 'השליחה נכשלה: ' . mail_last_error();
     } else {
       $r = mail_recipients($g, $c, $d);
