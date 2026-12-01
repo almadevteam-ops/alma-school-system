@@ -57,6 +57,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($act === 'add' && ($_POST['state'] ?? '') === 'paid') { [$m2, $moved] = bpay_pay($pid, $d['total'], $by); $msg = $moved ? 'הוצאה נרשמה כשולמה והועברה לרשימת ההוצאות (תנועות).' : $m2; }
     $flash($msg);
   }
+  if ($act === 'petty_add' && bpay_petty_ready()) {   // קופה קטנה: חשבונית ששילם/ה עובד/ת, וההחזר אליהם
+    $c = (string)($_POST['category'] ?? '');
+    $d = ['supplier' => mb_substr(trim((string)($_POST['supplier'] ?? '')), 0, 150), 'biz_id' => $digits((string)($_POST['payee_id'] ?? ''), 9), 'bank' => $digits((string)($_POST['pbank'] ?? ''), 3), 'branch' => $digits((string)($_POST['pbranch'] ?? ''), 4), 'account' => $digits((string)($_POST['paccount'] ?? ''), 12),
+      'ref' => mb_substr(trim((string)($_POST['ref'] ?? '')), 0, 60), 'inv_date' => budget_date((string)($_POST['inv_date'] ?? '')), 'due_date' => '', 'descr' => mb_substr(trim((string)($_POST['descr'] ?? '')), 0, 300), 'category' => in_array($c, $cats, true) ? $c : '',
+      'unit' => (string)($_POST['unit'] ?? ''), 'total' => budget_amount((string)($_POST['total'] ?? '')) ?? 0, 'reimburse_to' => mb_substr(trim((string)($_POST['payee'] ?? '')), 0, 150)];
+    if ($d['reimburse_to'] === '' || $d['supplier'] === '' || $d['total'] <= 0) $flash('יש למלא למי מחזירים, שם החנות / הספק וסכום.', false, $self . '?add=1#petty');
+    $pid = bpay_add($d, $by); $msg = 'נוספה חשבונית לקופה קטנה: החזר ל' . $d['reimburse_to'] . '.';
+    if (!empty($_FILES['file']['name']) && (int)($_FILES['file']['error'] ?? 4) !== UPLOAD_ERR_NO_FILE) { [$did, $er] = bdoc_save($_FILES['file'], 'inv', null, $pid, $by); if (!$did) $msg .= ' (הקובץ לא נשמר: ' . $er . ')'; }
+    audit('budget_petty_add', 'budget', (string)$pid, $d['reimburse_to'] . ' · ' . $d['supplier'] . ' ' . $d['total']);
+    if (($_POST['state'] ?? '') === 'paid') { [$m2, $moved] = bpay_pay($pid, $d['total'], $by, null, 'החזר קופה קטנה'); $msg = $moved ? 'נרשם שההחזר ל' . $d['reimburse_to'] . ' כבר שולם, וההוצאה עברה לרשימת ההוצאות (תנועות).' : $m2; }
+    $flash($msg, true, $self . '#petty');
+  }
+  if ($act === 'petty_mark' && bpay_petty_ready()) {   // סימון כל החשבוניות הפתוחות של אותה/אותו עובד/ת לתשלום במס"ב
+    $who = trim((string)($_POST['payee'] ?? '')); $n = $who === '' ? 0 : $pdo->prepare("UPDATE budget_payables SET masav = 1 WHERE status = 'open' AND reimburse_to = ? AND bank <> '' AND account <> ''");
+    if ($who !== '') { $n->execute([$who]); $n = $n->rowCount(); }
+    $flash($n ? 'סומנו ' . $n . ' חשבוניות להחזר ל' . $who . ' במס"ב.' : 'לא נמצאו חשבוניות עם פרטי בנק לסימון. כדאי להשלים פרטי בנק בעריכת החשבונית.', (bool)$n, $self . '#petty');
+  }
   if ($act === 'pay' || $act === 'payfull') {
     $pid = (int)($_POST['id'] ?? 0); $q = $pdo->prepare('SELECT total, paid_amount FROM budget_payables WHERE id = ?'); $q->execute([$pid]); $r = $q->fetch();
     $amt = $act === 'payfull' ? (float)($r['total'] ?? 0) - (float)($r['paid_amount'] ?? 0) : (float)(budget_amount((string)($_POST['amount'] ?? '')) ?? 0);
@@ -80,7 +97,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $c = masav_cfg(); if (!masav_cfg_ok($c)) $flash('יש להגדיר קודם את פרטי המוסד למס"ב (מספר מוסד, מספר מוסד שולח ושם).', false, $self . '#masav');
     $cd = budget_date((string)($_POST['credit_date'] ?? '')); if ($cd === '' || $cd < date('Y-m-d')) $flash('יש לבחור תאריך זיכוי של היום או מאוחר יותר.', false, $self . '#masav');
     $rs = $pdo->query("SELECT * FROM budget_payables WHERE status = 'open' AND masav = 1 ORDER BY id")->fetchAll(); $lines = [];
-    foreach ($rs as $r) { $rem = round((float)$r['total'] - (float)$r['paid_amount'], 2); $amt = min((float)($r['pay_now'] ?? $rem), $rem); $lines[] = ['pid' => (int)$r['id'], 'supplier' => $r['supplier'], 'biz_id' => $r['biz_id'], 'bank' => $r['bank'], 'branch' => $r['branch'], 'account' => $r['account'], 'ref' => $r['ref'] !== '' ? $r['ref'] : (string)$r['id'], 'amount' => $amt]; }
+    foreach ($rs as $r) { $rem = round((float)$r['total'] - (float)$r['paid_amount'], 2); $amt = min((float)($r['pay_now'] ?? $rem), $rem); $lines[] = ['pid' => (int)$r['id'], 'supplier' => ((string)($r['reimburse_to'] ?? '') !== '' ? $r['reimburse_to'] : $r['supplier']), 'biz_id' => $r['biz_id'], 'bank' => $r['bank'], 'branch' => $r['branch'], 'account' => $r['account'], 'ref' => $r['ref'] !== '' ? $r['ref'] : (string)$r['id'], 'amount' => $amt]; }
     if (!$lines) $flash('לא סומנו חשבוניות לתשלום במס"ב.', false, $self . '#masav');
     $er = masav_lines_check($lines); if ($er) $flash('לא ניתן ליצור את הקובץ: ' . implode(' · ', array_slice($er, 0, 4)), false, $self . '#masav');
     $tot = array_sum(array_column($lines, 'amount'));
@@ -102,6 +119,11 @@ $dueOnly = isset($_GET['due']); if ($dueOnly) { $lim = date('Y-m-d', strtotime('
 $editId = (int)($_GET['edit'] ?? 0); $ed = null; foreach ($rows as $r) if ((int)$r['id'] === $editId) $ed = $r;
 $pdocs = []; $ids = array_map('intval', array_column($rows, 'id'));
 if ($ids) foreach ($pdo->query('SELECT id, payable_id, orig_name FROM budget_docs WHERE tx_id IS NULL AND payable_id IN (' . implode(',', $ids) . ') ORDER BY id')->fetchAll() as $d) $pdocs[(int)$d['payable_id']][] = $d;
+$petty = bpay_petty_ready(); $payees = []; $pnames = [];
+if ($petty) {
+  foreach ($rows as $r) { $w = (string)($r['reimburse_to'] ?? ''); if ($w === '') continue; $rem = round((float)$r['total'] - (float)$r['paid_amount'], 2); $payees[$w]['sum'] = ($payees[$w]['sum'] ?? 0) + $rem; $payees[$w]['n'] = ($payees[$w]['n'] ?? 0) + 1; $payees[$w]['bank'] = ($payees[$w]['bank'] ?? true) && $r['bank'] !== '' && $r['account'] !== ''; }
+  $pnames = array_unique(array_merge($pdo->query("SELECT DISTINCT reimburse_to FROM budget_payables WHERE reimburse_to <> '' ORDER BY id DESC LIMIT 60")->fetchAll(PDO::FETCH_COLUMN), $pdo->query("SELECT display_name FROM users WHERE active = 1 AND role IN ('teacher','secretary','admin','counselor','registrar') ORDER BY display_name")->fetchAll(PDO::FETCH_COLUMN)));
+}
 $mc = masav_cfg(); $mhist = $pdo->query('SELECT * FROM budget_masav ORDER BY id DESC LIMIT 50')->fetchAll();
 $remSum = 0.0; $selSum = 0.0; $selN = 0; foreach ($rows as $r) { $rem = round((float)$r['total'] - (float)$r['paid_amount'], 2); $remSum += $rem; if ($r['masav']) { $selN++; $selSum += min((float)($r['pay_now'] ?? $rem), $rem); } }
 $v = fn(string $k, $d = '') => $ed ? $ed[$k] : $d; $opt = fn(string $sel) => '<option value="">— לפי שיוך אוטומטי —</option>' . implode('', array_map(fn($x) => '<option' . ($x === $sel ? ' selected' : '') . '>' . e($x) . '</option>', $cats));
@@ -143,6 +165,37 @@ page_head('תקציב – לתשלום');
   </form>
 </details>
 
+<?php if ($petty): ?>
+<details class="card" id="petty"<?= isset($_GET['add']) || $payees ? ' open' : '' ?>><summary><b>תשלומי קופה קטנה (החזר למורה / איש צוות ששילמו)</b><?= $payees ? ' <span class="mu">(' . count($payees) . ' ממתינים להחזר)</span>' : '' ?></summary>
+  <p class="mu">חשבונית שמורה או איש צוות כבר שילמו מכיסם. מעלים אותה כרגיל, וההחזר מועבר אליהם ולא לספק. פרטי הבנק והת"ז נשמרים לפעם הבאה. ההוצאה נרשמת בתקציב על שם החנות / הספק ובקטגוריה שנבחרה, עם הערה "החזר ל…".</p>
+  <form method="post" enctype="multipart/form-data" class="bar docf" action="<?= $self ?>" data-inv><?= csrf_field() ?><input type="hidden" name="act" value="petty_add">
+    <label>קובץ חשבונית / קבלה (PDF או תמונה) – המערכת תנסה לזהות את הפרטים לבד<input type="file" name="file" accept="application/pdf,image/jpeg,image/png,image/webp"></label>
+    <span class="mu inv-msg" role="status" aria-live="polite"></span>
+    <label>למי מחזירים (השם של מי ששילמה)<input name="payee" list="petty-names" required maxlength="150" autocomplete="off"></label>
+    <datalist id="petty-names"><?php foreach ($pnames as $pn) echo '<option value="' . e((string)$pn) . '">'; ?></datalist>
+    <label>שם החנות / הספק<input name="supplier" required maxlength="150"></label>
+    <label>מספר חשבונית<input name="ref" maxlength="60" dir="ltr"></label>
+    <label>תאריך חשבונית<input type="date" name="inv_date"></label>
+    <label>סכום כולל ₪<input name="total" required inputmode="decimal"></label>
+    <label>קטגוריה<select name="category"><?= $opt('') ?></select></label>
+    <label>יחידה<select name="unit"><option value="">— אוטומטי (ברירת מחדל <?= e(budget_units()[0]) ?>) —</option><?php foreach (budget_units() as $uu) echo '<option>' . e($uu) . '</option>'; ?></select></label>
+    <label>תיאור<input name="descr" maxlength="300"></label>
+    <fieldset class="bkd"><legend>פרטי הבנק של מי שמקבלת את ההחזר (אם כבר הוזנו בעבר, יושלמו לבד)</legend>
+      <label>ת"ז<input name="payee_id" maxlength="9" inputmode="numeric" dir="ltr"></label>
+      <label>בנק (קוד)<input name="pbank" maxlength="3" inputmode="numeric" dir="ltr" class="pay-in"></label>
+      <label>סניף<input name="pbranch" maxlength="4" inputmode="numeric" dir="ltr" class="pay-in"></label>
+      <label>מספר חשבון<input name="paccount" maxlength="12" inputmode="numeric" dir="ltr"></label></fieldset>
+    <fieldset class="bkd"><legend>האם ההחזר כבר בוצע?</legend>
+      <label class="chk"><input type="radio" name="state" value="unpaid" checked> עדיין לא – תישאר ב"לתשלום" ותעבור בקובץ מס"ב</label>
+      <label class="chk"><input type="radio" name="state" value="paid"> כן – תעבור ישר לרשימת ההוצאות</label></fieldset>
+    <button>הוספה לקופה קטנה</button>
+  </form>
+  <?php if ($payees): ?><h3>החזרים שממתינים</h3><table><tr><th>למי</th><th>חשבוניות</th><th>סה"כ להחזר</th><th></th></tr>
+    <?php foreach ($payees as $w => $pv): ?><tr><td data-l="למי"><b><?= e($w) ?></b></td><td class="n" data-l="חשבוניות"><?= (int)$pv['n'] ?></td><td class="n" data-l="סה&quot;כ להחזר"><b><?= e(budget_money($pv['sum'])) ?></b></td>
+      <td><form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="act" value="petty_mark"><input type="hidden" name="payee" value="<?= e($w) ?>"><button class="sec"<?= $pv['bank'] ? '' : ' title="בחלק מהחשבוניות חסרים פרטי בנק"' ?>>סימון הכול למס"ב</button></form></td></tr><?php endforeach; ?></table><?php endif; ?>
+</details>
+<?php endif; ?>
+
 <details class="card" id="bulk"><summary><b>העלאת קובץ אחד עם הרבה חשבוניות (פיצול אוטומטי)</b></summary>
   <div class="bar"><label>קובץ PDF (או כמה תמונות) שמכיל כמה חשבוניות<input type="file" id="bulk-file" accept="application/pdf,image/jpeg,image/png,image/webp" multiple></label><button type="button" id="bulk-go">פיצול וזיהוי</button><span id="bulk-msg" class="mu" role="status" aria-live="polite"></span></div>
   <p class="mu">המערכת קוראת כל עמוד, מחלקת לחשבוניות נפרדות (עמוד שממשיך חשבונית קודמת מצורף אליה), ומזהה ספק, מספר חשבונית, תאריכים וסכום. לכל חשבונית אפשר לתקן את הפרטים, לבחור קטגוריה והאם שולמה, לחבר אותה לקודמת או לפצל אותה, ואז לשמור את כולן יחד. כל חשבונית נשמרת כקובץ נפרד. חשבונית שכבר קיימת (אותו ספק ומספר חשבונית) תדולג. קריאת עמודים סרוקים לוקחת כמה שניות לעמוד.</p>
@@ -158,7 +211,7 @@ page_head('תקציב – לתשלום');
 <table><tr><th>ספק</th><th>חשבונית</th><th>לתשלום עד</th><th>קטגוריה</th><th>סה"כ</th><th>שולם</th><th>נותר</th><th>לתשלום עכשיו</th><th>במס"ב</th><th>פרטי בנק</th><th>פעולות</th></tr>
 <?php $today = date('Y-m-d'); foreach ($rows as $r): $id = (int)$r['id']; $rem = round((float)$r['total'] - (float)$r['paid_amount'], 2); $bk = $r['bank'] !== '' && $r['account'] !== ''; ?>
 <tr<?= $r['due_date'] && $r['due_date'] < $today ? ' class="unm"' : '' ?>>
-  <td data-l="ספק"><b><a href="budget_suppliers.php?y=all&amp;s=<?= rawurlencode($r['supplier']) ?>"><?= e($r['supplier']) ?></a></b><?= $r['biz_id'] !== '' ? '<br><span class="mu">עוסק ' . e($r['biz_id']) . '</span>' : '' ?><?php if ($r['descr'] !== ''): ?><br><span class="mu"><?= e($r['descr']) ?></span><?php endif; ?></td>
+  <td data-l="ספק"><b><a href="budget_suppliers.php?y=all&amp;s=<?= rawurlencode($r['supplier']) ?>"><?= e($r['supplier']) ?></a></b><?= (string)($r['reimburse_to'] ?? '') !== '' ? '<br><span class="pill">קופה קטנה: החזר ל' . e($r['reimburse_to']) . '</span>' : ($r['biz_id'] !== '' ? '<br><span class="mu">עוסק ' . e($r['biz_id']) . '</span>' : '') ?><?php if ($r['descr'] !== ''): ?><br><span class="mu"><?= e($r['descr']) ?></span><?php endif; ?></td>
   <td data-l="חשבונית"><?= e($r['ref']) ?><?= $r['inv_date'] ? '<br><span class="mu">' . e(date('d/m/Y', strtotime($r['inv_date']))) . '</span>' : '' ?><?php foreach ($pdocs[$id] ?? [] as $d): ?><br><a href="budget_file.php?id=<?= (int)$d['id'] ?>" target="_blank" rel="noopener">📎 קובץ</a><?php endforeach; ?></td>
   <td class="n" data-l="לתשלום עד"><?= $r['due_date'] ? e(date('d/m/Y', strtotime($r['due_date']))) : '—' ?></td><td data-l="קטגוריה"><?= $r['category'] !== '' ? e($r['category']) : '<span class="mu">— לא משויך —</span>' ?></td>
   <td class="n" data-l="סה&quot;כ"><?= e(budget_money($r['total'])) ?></td><td class="n" data-l="שולם"><?= (float)$r['paid_amount'] > 0 ? e(budget_money($r['paid_amount'])) . '<br><span class="mu">שולם חלקית</span>' : '—' ?></td><td class="n" data-l="נותר"><b><?= e(budget_money($rem)) ?></b></td>

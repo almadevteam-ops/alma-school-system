@@ -7,6 +7,8 @@ function bpay_ready(): bool {
   if ($ok === null) { try { $ok = (bool)db()->query("SHOW TABLES LIKE 'budget_payables'")->fetch() && (bool)db()->query("SHOW COLUMNS FROM budget_tx LIKE 'paid'")->fetch(); } catch (Throwable $t) { $ok = false; } }
   return $ok;
 }
+/** קופה קטנה (החזר לעובד/ת) זמינה רק אחרי עדכון מסד הנתונים. */
+function bpay_petty_ready(): bool { static $ok = null; if ($ok === null) { try { $ok = bpay_ready() && (bool)db()->query("SHOW COLUMNS FROM budget_payables LIKE 'reimburse_to'")->fetch(); } catch (Throwable $t) { $ok = false; } } return $ok; }
 function bdoc_dir(): string { $d = PRIV . '/storage/budget_docs'; if (!is_dir($d)) @mkdir($d, 0700, true); return $d; }
 
 /** שמירת קובץ שהועלה (PDF או תמונה) כחשבונית/קבלה של תנועה או של חשבונית לתשלום. מחזירה [id, שגיאה]. */
@@ -43,9 +45,14 @@ function bdoc_html(array $docs, string $self = ''): string {
 function bpay_fill(array $d): array {
   $n = trim((string)($d['supplier'] ?? '')); $b = (string)($d['biz_id'] ?? ''); if ($n === '' && $b === '') return $d;
   $q = db()->prepare("SELECT * FROM budget_payables WHERE (? <> '' AND biz_id = ?) OR (? <> '' AND supplier = ?) ORDER BY id DESC LIMIT 5"); $q->execute([$b, $b, $n, $n]); $prev = $q->fetchAll();
+  $rt = trim((string)($d['reimburse_to'] ?? ''));
+  if ($rt !== '') {   // קופה קטנה: פרטי הבנק והת"ז הם של מי שמקבלת את ההחזר, לא של הספק
+    $qp = db()->prepare('SELECT bank, branch, account, biz_id FROM budget_payables WHERE reimburse_to = ? ORDER BY id DESC LIMIT 5'); $qp->execute([$rt]);
+    foreach ($qp->fetchAll() as $r) { foreach (['bank', 'branch', 'account', 'biz_id'] as $k) if (($d[$k] ?? '') === '' && (string)$r[$k] !== '') $d[$k] = (string)$r[$k]; }
+  }
   foreach ($prev as $r) {
-    foreach (['bank', 'branch', 'account'] as $k) if (($d[$k] ?? '') === '' && (string)$r[$k] !== '') $d[$k] = (string)$r[$k];
-    if (($d['biz_id'] ?? '') === '' && (string)$r['biz_id'] !== '') $d['biz_id'] = (string)$r['biz_id'];
+    if ($rt === '') { foreach (['bank', 'branch', 'account'] as $k) if (($d[$k] ?? '') === '' && (string)$r[$k] !== '') $d[$k] = (string)$r[$k];
+      if (($d['biz_id'] ?? '') === '' && (string)$r['biz_id'] !== '') $d['biz_id'] = (string)$r['biz_id']; }
     if (($d['category'] ?? '') === '' && (string)$r['category'] !== '') $d['category'] = (string)$r['category'];
     if (($d['unit'] ?? '') === '' && (string)$r['unit'] !== '') $d['unit'] = (string)$r['unit'];
   }
@@ -58,7 +65,9 @@ function bpay_add(array $d, string $by): int {
   db()->prepare('INSERT INTO budget_payables (supplier, biz_id, bank, branch, account, ref, inv_date, due_date, descr, category, total, pay_now, created_by, created_at, unit) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')->execute([
     mb_substr($d['supplier'], 0, 150), mb_substr($d['biz_id'], 0, 20), mb_substr($d['bank'], 0, 3), mb_substr($d['branch'], 0, 4), mb_substr($d['account'], 0, 12), mb_substr($d['ref'], 0, 60), $d['inv_date'] ?: null, $d['due_date'] ?: null,
     mb_substr($d['descr'], 0, 300), mb_substr($d['category'], 0, 100), $d['total'], $d['total'], mb_substr($by, 0, 100), now(), $d['unit']]);
-  return (int)db()->lastInsertId();
+  $id = (int)db()->lastInsertId();
+  if (trim((string)($d['reimburse_to'] ?? '')) !== '' && bpay_petty_ready()) db()->prepare('UPDATE budget_payables SET reimburse_to = ? WHERE id = ?')->execute([mb_substr(trim((string)$d['reimburse_to']), 0, 150), $id]);
+  return $id;
 }
 /** רישום תשלום (מלא או חלקי). תשלום מלא מעביר את החשבונית להוצאות (כשולם). מחזירה [הודעה, הועבר להוצאות]. */
 function bpay_pay(int $pid, float $amount, string $by, ?string $on = null, string $note = '', ?int $linkTx = null): array {
@@ -83,7 +92,7 @@ function bpay_pay(int $pid, float $amount, string $by, ?string $on = null, strin
     }
     $cat = (string)$r['category']; if ($cat !== '') budget_cat_ensure($cat);
     $has = (int)$pdo->query('SELECT COUNT(*) FROM budget_docs WHERE payable_id = ' . (int)$pid)->fetchColumn() > 0 ? 1 : 0;
-    $pdo->prepare('INSERT INTO budget_tx (tx_date,name,descr,ref,amount,is_income,category,unit,has_invoice,has_receipt,created_at,created_by,paid,payable_id) VALUES (?,?,?,?,?,0,?,?,?,0,?,?,1,?)')->execute([date('Y-m-d'), $r['supplier'], $r['descr'], $r['ref'], $r['total'], $cat, ($r['unit'] !== '' ? $r['unit'] : budget_unit_auto('', $cat, (string)$r['supplier'])), $has, now(), mb_substr($by, 0, 100), $pid]);
+    $pdo->prepare('INSERT INTO budget_tx (tx_date,name,descr,ref,amount,is_income,category,unit,has_invoice,has_receipt,created_at,created_by,paid,payable_id) VALUES (?,?,?,?,?,0,?,?,?,0,?,?,1,?)')->execute([date('Y-m-d'), $r['supplier'], trim($r['descr'] . ((string)($r['reimburse_to'] ?? '') !== '' ? ' · החזר ל' . $r['reimburse_to'] . ' (קופה קטנה)' : '')), $r['ref'], $r['total'], $cat, ($r['unit'] !== '' ? $r['unit'] : budget_unit_auto('', $cat, (string)$r['supplier'])), $has, now(), mb_substr($by, 0, 100), $pid]);
     $tx = (int)$pdo->lastInsertId();
     $pdo->prepare('UPDATE budget_docs SET tx_id = ? WHERE payable_id = ?')->execute([$tx, $pid]);
     $pdo->prepare("UPDATE budget_payables SET paid_amount = total, pay_now = NULL, masav = 0, status = 'paid', moved_tx_id = ?, paid_at = ? WHERE id = ?")->execute([$tx, now(), $pid]); $pdo->commit();

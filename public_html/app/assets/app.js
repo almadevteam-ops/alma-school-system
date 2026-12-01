@@ -796,8 +796,9 @@
 // רישום Service Worker – מאפשר "התקנה" של המערכת כאפליקציה בטלפון
 // תקציב › לתשלום: זיהוי אוטומטי של חשבונית (PDF או תמונה) בדפדפן – ספק, מספר עוסק, תאריך, סכום, מספר חשבונית ופרטי בנק. הכול ניתן לתיקון לפני שמירה.
 (function () {
-  var form = document.querySelector('form[data-inv]'); if (!form) return;
-  var fi = document.getElementById('inv-file'), msg = document.getElementById('inv-msg'), BASE = (document.currentScript && document.currentScript.src ? document.currentScript.src.replace(/app\.js(\?.*)?$/, '') : 'assets/');
+  var forms = document.querySelectorAll('form[data-inv]'); if (!forms.length) return;
+  Array.prototype.forEach.call(forms, function (form, idx) {
+  var fi = form.querySelector('input[type=file]'), msg = form.querySelector('.inv-msg') || document.getElementById('inv-msg'), BASE = (document.currentScript && document.currentScript.src ? document.currentScript.src.replace(/app\.js(\?.*)?$/, '') : 'assets/');
   var ld = {}, wk = null;
   function say(t) { if (msg) msg.textContent = t; }
   function load(src) { return ld[src] || (ld[src] = new Promise(function (res, rej) { var s = document.createElement('script'); s.src = BASE + src; s.onload = res; s.onerror = function () { rej(new Error('טעינה נכשלה')); }; document.head.appendChild(s); })); }
@@ -868,7 +869,7 @@
       if (!j || !j.ok) return; setv('category', j.category); setv('unit', j.unit); setv('bank', j.bank); setv('branch', j.branch); setv('account', j.account);
     }).catch(function () {});
   }
-  window.__almaInv = { load: load, extract: extract, ocrCanvas: ocrCanvas, clean: clean, BASE: BASE, token: function () { return form.elements['_t'].value; }, action: function () { return form.getAttribute('action') || location.pathname; } };
+  if (idx === 0) window.__almaInv = { load: load, extract: extract, ocrCanvas: ocrCanvas, clean: clean, BASE: BASE, token: function () { return form.elements['_t'].value; }, action: function () { return form.getAttribute('action') || location.pathname; } };
   if (!fi) return;
   fi.addEventListener('change', function () {
     var f = fi.files && fi.files[0]; if (!f) return; say('קורא את החשבונית…');
@@ -880,6 +881,7 @@
       setv('bank', r.bank); setv('branch', r.branch); setv('account', r.account);
       return suggest(r).then(function () { say(got ? 'הפרטים זוהו אוטומטית – נא לבדוק ולתקן לפי הצורך, ואז לבחור אם שולמה.' : 'לא הצלחתי לזהות פרטים בקובץ. אפשר למלא ידנית.'); });
     }).catch(function () { say('הזיהוי האוטומטי נכשל. אפשר למלא ידנית.'); });
+  });
   });
 })();
 
