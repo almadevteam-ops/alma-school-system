@@ -20,6 +20,9 @@ cp private/schema.sql private/config.sample.php "$PRIV/"
 [ -f "$PRIV/storage/.htaccess" ] || cp private/storage/.htaccess "$PRIV/storage/.htaccess"
 [ -f "$PRIV/backups/.htaccess" ] || echo "Require all denied" > "$PRIV/backups/.htaccess"
 chmod 700 "$PRIV/sessions" "$PRIV/storage" "$PRIV/backups"
+# הרשאות מצומצמות: רק משתמש החשבון קורא את ההגדרות ואת מפתח ההצפנה (חשוב במיוחד אם יש באותו אחסון אתר נוסף, כמו וורדפרס)
+chmod 700 "$PRIV" 2>/dev/null || true
+for f in "$PRIV/config.php" "$PRIV/app.key"; do [ -f "$f" ] && chmod 600 "$f" || true; done
 # אחרי ההתקנה הראשונה – לא להחזיר את setup.php לשרת
 if [ -f "$PRIV/installed.flag" ]; then rm -f "$PUB/setup.php"; fi
 # גרסה: MAJOR.MINOR מהקובץ VERSION_BASE, ומספר הבנייה = מספר הקומיטים (עולה אוטומטית בכל עדכון)

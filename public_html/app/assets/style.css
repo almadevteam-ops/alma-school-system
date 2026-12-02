@@ -464,3 +464,5 @@ label.rad input{width:auto}
 .pkpi b{display:block;font-size:22px}.pkpi span{font-size:12px;opacity:.7}
 .pdays{width:100%;height:54px;display:block;margin-top:10px}.pdays .bg{fill:#f6f3f7}.pdays .fg{fill:var(--gr)}
 .mchips{margin:0 0 12px}
+
+.codein{font-size:22px;text-align:center;letter-spacing:4px}.seccodes{font-size:20px;letter-spacing:2px;direction:ltr;text-align:right;line-height:2}.secgrp{font-size:22px;direction:ltr;text-align:right;letter-spacing:2px}

@@ -36,11 +36,11 @@ if ($done) {
   <h1>התקנת המערכת</h1>
   <?php if ($err) echo '<p class="er">' . e($err) . '</p>'; ?>
   <form method="post" autocomplete="off"><?= csrf_field() ?>
-    <p><label>מפתח התקנה (מתוך config.php)<br><input name="key" type="password" required style="width:100%"></label></p>
-    <p><label>שם תצוגה<br><input name="name" required style="width:100%"></label></p>
-    <p><label>שם משתמש (אנגלית)<br><input name="username" required style="width:100%"></label></p>
-    <p><label>סיסמה (10+ תווים, אותיות וספרות)<br><input name="pw" type="password" required autocomplete="new-password" style="width:100%"></label></p>
-    <p><label>אימות סיסמה<br><input name="pw2" type="password" required autocomplete="new-password" style="width:100%"></label></p>
+    <p><label>מפתח התקנה (מתוך config.php)<br><input name="key" type="password" required class="w100"></label></p>
+    <p><label>שם תצוגה<br><input name="name" required class="w100"></label></p>
+    <p><label>שם משתמש (אנגלית)<br><input name="username" required class="w100"></label></p>
+    <p><label>סיסמה (10+ תווים, אותיות וספרות)<br><input name="pw" type="password" required autocomplete="new-password" class="w100"></label></p>
+    <p><label>אימות סיסמה<br><input name="pw2" type="password" required autocomplete="new-password" class="w100"></label></p>
     <button>התקנה</button>
   </form>
 </div>

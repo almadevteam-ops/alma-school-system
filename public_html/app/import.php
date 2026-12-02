@@ -88,7 +88,7 @@ page_head('ייבוא תלמידות');
   <h2>תצוגה מקדימה</h2>
   <p>סה״כ <?= count($prev['rows']) ?> שורות: <b><?= $ok ?></b> ייובאו (מתוכן <?= $warn ?> עם אזהרה), <b><?= $dup ?></b> יידולגו ככפולות, <b><?= $bad ?></b> עם שגיאה ויידולגו.</p>
   <?php if ($prev['unknown']): ?><p class="mu">עמודות שלא זוהו ולא ייובאו: <?= e(implode(', ', $prev['unknown'])) ?></p><?php endif; ?>
-  <form method="post" style="margin:12px 0">
+  <form method="post" class="mt">
     <?= csrf_field() ?><input type="hidden" name="token" value="<?= e($token) ?>">
     <button name="act" value="confirm"<?= $ok ? '' : ' disabled' ?>>אישור וייבוא <?= $ok ?> תלמידות</button>
     <button name="act" value="cancel" class="sec">ביטול</button>

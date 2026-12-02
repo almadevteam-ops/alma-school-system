@@ -53,7 +53,7 @@ page_head('אימות דו-שלבי', false);
   <?php if ($note) echo '<p class="ok">' . e($note) . '</p>'; if ($err) echo '<p class="er">' . e($err) . '</p>'; ?>
   <form method="post" autocomplete="off">
     <?= csrf_field() ?>
-    <p><input name="code" required autofocus inputmode="text" autocomplete="one-time-code" style="width:100%;font-size:22px;text-align:center;letter-spacing:4px" maxlength="12"></p>
+    <p><input name="code" required autofocus inputmode="text" autocomplete="one-time-code" class="w100 codein" maxlength="12"></p>
     <button>אישור</button> <a class="btn sec" href="login.php">חזרה</a>
   </form>
   <?php if ($byMail): ?><form method="post"><?= csrf_field() ?><input type="hidden" name="act" value="resend"><p><button class="sec">שליחת קוד חדש</button></p></form><?php endif; ?>

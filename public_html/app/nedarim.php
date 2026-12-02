@@ -32,6 +32,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   }
 }
 $ready = nedarim_ready();
+try { $tbl = (bool)db()->query("SHOW TABLES LIKE 'nedarim_tx'")->fetch(); } catch (Throwable $t) { $tbl = false; }
 page_head('נדרים פלוס');
 ?>
 <h1>נדרים פלוס</h1>

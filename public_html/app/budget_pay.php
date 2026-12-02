@@ -16,7 +16,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   csrf_check(); $act = (string)($_POST['act'] ?? '');
   if ($act === 'suggest') {   // השלמה אוטומטית מזיהוי חשבונית: קטגוריה ופרטי בנק מחשבוניות קודמות של אותו ספק
     $n = trim((string)($_POST['supplier'] ?? '')); $b = $digits((string)($_POST['biz_id'] ?? ''), 20); $out = ['category' => '', 'unit' => '', 'bank' => '', 'branch' => '', 'account' => '', 'supplier' => ''];
-    $q = $pdo->prepare("SELECT * FROM budget_payables WHERE (? <> '' AND biz_id = ?) OR (? <> '' AND supplier = ?) ORDER BY id DESC LIMIT 1"); $q->execute([$b, $b, $n, $n]); $r = $q->fetch();
+    [$bc, $bv] = bpay_biz_cond($b); $q = $pdo->prepare("SELECT * FROM budget_payables WHERE (? <> '' AND $bc) OR (? <> '' AND supplier = ?) ORDER BY id DESC LIMIT 1"); $q->execute([$bv, $bv, $n, $n]); $r = $q->fetch(); if ($r) $r = bpay_dec($r);
     if ($r) { foreach (['category', 'unit', 'bank', 'branch', 'account', 'supplier'] as $k) $out[$k] = (string)$r[$k]; }
     if ($out['category'] === '' && $n !== '') $out['category'] = budget_auto($n, '') ?: budget_history_cat($n, '');
     if ($out['unit'] === '' && $n !== '') $out['unit'] = budget_history_unit($n);
@@ -49,7 +49,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
       $q = $pdo->prepare("SELECT paid_amount FROM budget_payables WHERE id = ? AND status = 'open'"); $q->execute([$id]); $r = $q->fetch(); if (!$r) $flash('החשבונית לא נמצאה.', false);
       if ($d['total'] < (float)$r['paid_amount']) $flash('הסכום קטן ממה ששולם עד כה.', false, $to);
-      $pdo->prepare('UPDATE budget_payables SET supplier=?, biz_id=?, bank=?, branch=?, account=?, ref=?, inv_date=?, due_date=?, descr=?, category=?, unit=?, total=?, pay_now=LEAST(COALESCE(pay_now, ?), ? - paid_amount) WHERE id=?')->execute([$d['supplier'], $d['biz_id'], $d['bank'], $d['branch'], $d['account'], $d['ref'], $d['inv_date'] ?: null, $d['due_date'] ?: null, $d['descr'], $d['category'], $d['unit'], $d['total'], $d['total'], $d['total'], $id]);
+      [$pb, $pbr, $pa, $pz, $pi] = bpay_pii_vals($d);
+      if (bpay_enc_ready()) $pdo->prepare('UPDATE budget_payables SET biz_idx = ? WHERE id = ?')->execute([$pi, $id]);
+      $pdo->prepare('UPDATE budget_payables SET supplier=?, biz_id=?, bank=?, branch=?, account=?, ref=?, inv_date=?, due_date=?, descr=?, category=?, unit=?, total=?, pay_now=LEAST(COALESCE(pay_now, ?), ? - paid_amount) WHERE id=?')->execute([$d['supplier'], $pz, $pb, $pbr, $pa, $d['ref'], $d['inv_date'] ?: null, $d['due_date'] ?: null, $d['descr'], $d['category'], $d['unit'], $d['total'], $d['total'], $d['total'], $id]);
       $pid = $id; $msg = 'החשבונית עודכנה.';
     }
     if ($upl) { [$did, $er] = bdoc_save($_FILES['file'], 'inv', null, $pid, $by); if (!$did) $msg .= ' (הקובץ לא נשמר: ' . $er . ')'; }
@@ -96,25 +98,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   if ($act === 'masav_make') {
     $c = masav_cfg(); if (!masav_cfg_ok($c)) $flash('יש להגדיר קודם את פרטי המוסד למס"ב (מספר מוסד, מספר מוסד שולח ושם).', false, $self . '#masav');
     $cd = budget_date((string)($_POST['credit_date'] ?? '')); if ($cd === '' || $cd < date('Y-m-d')) $flash('יש לבחור תאריך זיכוי של היום או מאוחר יותר.', false, $self . '#masav');
-    $rs = $pdo->query("SELECT * FROM budget_payables WHERE status = 'open' AND masav = 1 ORDER BY id")->fetchAll(); $lines = [];
+    $rs = bpay_dec_all($pdo->query("SELECT * FROM budget_payables WHERE status = 'open' AND masav = 1 ORDER BY id")->fetchAll()); $lines = [];
     foreach ($rs as $r) { $rem = round((float)$r['total'] - (float)$r['paid_amount'], 2); $amt = min((float)($r['pay_now'] ?? $rem), $rem); $lines[] = ['pid' => (int)$r['id'], 'supplier' => ((string)($r['reimburse_to'] ?? '') !== '' ? $r['reimburse_to'] : $r['supplier']), 'biz_id' => $r['biz_id'], 'bank' => $r['bank'], 'branch' => $r['branch'], 'account' => $r['account'], 'ref' => $r['ref'] !== '' ? $r['ref'] : (string)$r['id'], 'amount' => $amt]; }
     if (!$lines) $flash('לא סומנו חשבוניות לתשלום במס"ב.', false, $self . '#masav');
     $er = masav_lines_check($lines); if ($er) $flash('לא ניתן ליצור את הקובץ: ' . implode(' · ', array_slice($er, 0, 4)), false, $self . '#masav');
     $tot = array_sum(array_column($lines, 'amount'));
-    $pdo->prepare('INSERT INTO budget_masav (credit_date, cnt, total, payload, created_by, created_at) VALUES (?,?,?,?,?,?)')->execute([$cd, count($lines), $tot, json_encode(['cfg' => json_encode($c), 'rows' => $lines], JSON_UNESCAPED_UNICODE), mb_substr($by, 0, 100), now()]); $mid = (int)$pdo->lastInsertId();
+    $pdo->prepare('INSERT INTO budget_masav (credit_date, cnt, total, payload, created_by, created_at) VALUES (?,?,?,?,?,?)')->execute([$cd, count($lines), $tot, masav_payload_enc(['cfg' => json_encode($c), 'rows' => $lines]), mb_substr($by, 0, 100), now()]); $mid = (int)$pdo->lastInsertId();
     $pdo->exec("UPDATE budget_payables SET masav = 0 WHERE id IN (" . implode(',', array_column($lines, 'pid')) . ')'); audit('masav_make', 'budget', (string)$mid, count($lines) . ' תשלומים, ' . $tot);
     $flash('נוצר קובץ מס"ב עם ' . count($lines) . ' תשלומים בסך ' . budget_money($tot) . '. אפשר להוריד אותו מההיסטוריה למטה.', true, $self . '#masav');
   }
   if ($act === 'masav_apply') {
     $q = $pdo->prepare('SELECT * FROM budget_masav WHERE id = ? AND applied = 0'); $q->execute([(int)($_POST['id'] ?? 0)]); $m = $q->fetch(); if (!$m) $flash('הקובץ לא נמצא או שהתשלומים כבר נרשמו.', false, $self . '#masav');
-    $n = 0; $mv = 0; foreach (json_decode((string)$m['payload'], true)['rows'] ?? [] as $l) { [$t, $moved] = bpay_pay((int)$l['pid'], (float)$l['amount'], $by, (string)$m['credit_date'], 'מס"ב'); if (!str_starts_with($t, 'החשבונית לא')) { $n++; if ($moved) $mv++; } }
+    $n = 0; $mv = 0; foreach (masav_payload($m)['rows'] ?? [] as $l) { [$t, $moved] = bpay_pay((int)$l['pid'], (float)$l['amount'], $by, (string)$m['credit_date'], 'מס"ב'); if (!str_starts_with($t, 'החשבונית לא')) { $n++; if ($moved) $mv++; } }
     $pdo->prepare('UPDATE budget_masav SET applied = 1 WHERE id = ?')->execute([$m['id']]); audit('masav_apply', 'budget', (string)$m['id'], "$n תשלומים"); $flash("נרשמו $n תשלומים כשולמו" . ($mv ? ", מהם $mv שולמו במלואם והועברו להוצאות" : '') . '.', true, $self . '#masav');
   }
   if ($act === 'masav_del') { $pdo->prepare('DELETE FROM budget_masav WHERE id = ?')->execute([(int)($_POST['id'] ?? 0)]); audit('masav_del', 'budget', (string)(int)($_POST['id'] ?? 0), ''); $flash('הקובץ נמחק מההיסטוריה.', true, $self . '#masav'); }
   redirect($self);
 }
 $msg = $_SESSION['pmsg'] ?? null; unset($_SESSION['pmsg']);
-$rows = $pdo->query("SELECT * FROM budget_payables WHERE status = 'open' ORDER BY COALESCE(due_date, inv_date, DATE(created_at)), id")->fetchAll();
+$rows = bpay_dec_all($pdo->query("SELECT * FROM budget_payables WHERE status = 'open' ORDER BY COALESCE(due_date, inv_date, DATE(created_at)), id")->fetchAll());
 $dueOnly = isset($_GET['due']); if ($dueOnly) { $lim = date('Y-m-d', strtotime('+7 days')); $rows = array_values(array_filter($rows, fn($r) => $r['due_date'] && $r['due_date'] <= $lim)); }
 $editId = (int)($_GET['edit'] ?? 0); $ed = null; foreach ($rows as $r) if ((int)$r['id'] === $editId) $ed = $r;
 $pdocs = []; $ids = array_map('intval', array_column($rows, 'id'));
@@ -240,7 +242,7 @@ page_head('תקציב – לתשלום');
   <p class="mu">הקובץ כולל את כל החשבוניות המסומנות "במס"ב" בסכום שבעמודה "סכום לתשלום עכשיו" (אפשר חלקי). אחרי שמעלים אותו לאתר מס"ב, יש ללחוץ בהיסטוריה על "רישום כשולם" כדי שהתשלומים יירשמו: שולם במלואו עובר להוצאות, ושולם חלקית נשאר כאן עם יתרה. מומלץ להריץ את הקובץ בבדיקת הקבצים של אתר מס"ב לפני השליחה.</p>
   <h3>היסטוריית קבצים</h3>
   <?php if ($mhist): ?><div class="sc"><table><tr><th>נוצר</th><th>תאריך זיכוי</th><th>תשלומים</th><th>סה"כ</th><th>מי יצר</th><th>מצב</th><th></th></tr>
-  <?php foreach ($mhist as $m): $ml = json_decode((string)$m['payload'], true)['rows'] ?? []; ?><tr><td class="n"><?= e(date('d/m/Y H:i', strtotime($m['created_at']))) ?></td><td class="n"><?= e(date('d/m/Y', strtotime($m['credit_date']))) ?></td><td><?= (int)$m['cnt'] ?><br><span class="mu"><?= e(implode(', ', array_slice(array_column($ml, 'supplier'), 0, 3))) ?><?= count($ml) > 3 ? '…' : '' ?></span></td><td class="n"><?= e(budget_money($m['total'])) ?></td><td><?= e($m['created_by']) ?></td><td><?= $m['applied'] ? 'התשלומים נרשמו' : 'ממתין לרישום' ?></td>
+  <?php foreach ($mhist as $m): $ml = masav_payload($m)['rows'] ?? []; ?><tr><td class="n"><?= e(date('d/m/Y H:i', strtotime($m['created_at']))) ?></td><td class="n"><?= e(date('d/m/Y', strtotime($m['credit_date']))) ?></td><td><?= (int)$m['cnt'] ?><br><span class="mu"><?= e(implode(', ', array_slice(array_column($ml, 'supplier'), 0, 3))) ?><?= count($ml) > 3 ? '…' : '' ?></span></td><td class="n"><?= e(budget_money($m['total'])) ?></td><td><?= e($m['created_by']) ?></td><td><?= $m['applied'] ? 'התשלומים נרשמו' : 'ממתין לרישום' ?></td>
     <td><form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$m['id'] ?>"><a class="btn sec" href="budget_file.php?masav=<?= (int)$m['id'] ?>">הורדה</a>
       <?php if (!$m['applied']): ?><button name="act" value="masav_apply" data-confirm="לרשום את כל התשלומים בקובץ כשולמו?">רישום כשולם</button><?php endif; ?> <button name="act" value="masav_del" class="dg" data-confirm="למחוק את הקובץ מההיסטוריה?">מחיקה</button></form></td></tr><?php endforeach; ?></table></div>
   <?php else: ?><p class="emp">עוד לא נוצרו קבצים.</p><?php endif; ?>

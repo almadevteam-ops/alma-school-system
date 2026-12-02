@@ -31,7 +31,7 @@ function fmt_phone(string $v): string {
 }
 function valid_il_id(string $v): bool {
   $v = preg_replace('/\D/', '', $v) ?? ''; if ($v === '' || strlen($v) > 9) return false;
-  $v = str_pad($v, 9, '0', STR_PAD_LEFT); $s = 0;
+  $v = str_pad($v, 9, '0', STR_PAD_LEFT); if ((int)$v === 0) return false; $s = 0;
   for ($i = 0; $i < 9; $i++) { $n = (int)$v[$i] * (($i % 2) + 1); $s += $n > 9 ? $n - 9 : $n; }
   return $s % 10 === 0;
 }

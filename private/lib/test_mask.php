@@ -52,8 +52,12 @@ function tm_run(): array {
     try { $u = $pdo->prepare("UPDATE `$t` SET `$c` = ? WHERE `$c` = BINARY ?"); foreach ($map as $old => $new) $u->execute([$new, $old]); } catch (Throwable $x) {} }
   $rep['שמות ספקים/מקבלים שהוחלפו'] = count($map);
   tm_try("UPDATE budget_tx SET descr='', ref='', created_by='מערכת'"); tm_try("UPDATE budget_tomb SET ref=''"); tm_try("UPDATE budget_supplier_alias SET created_by='מערכת'");
-  try { $u = $pdo->prepare("UPDATE budget_payables SET biz_id=?, branch=?, account=?, ref='', descr='', created_by='מערכת' WHERE id=?"); $n = 0;
-    foreach ($pdo->query('SELECT id, biz_id, branch, account FROM budget_payables')->fetchAll() as $r) { $u->execute([trim((string)$r['biz_id']) === '' ? '' : sprintf('%09d', 500000000 + $r['id']), trim((string)$r['branch']) === '' ? '' : '600', trim((string)$r['account']) === '' ? '' : sprintf('%07d', 1000000 + $r['id']), $r['id']]); $n++; }
+  try { $enc = bpay_enc_ready(); $f = fn(string $v) => $enc ? pii_enc($v) : $v;
+    $u = $pdo->prepare("UPDATE budget_payables SET biz_id=?, bank=?, branch=?, account=?, " . ($enc ? "biz_idx=?, " : '') . "ref='', descr='', created_by='מערכת' WHERE id=?"); $n = 0;
+    foreach ($pdo->query('SELECT id, biz_id, bank, branch, account FROM budget_payables')->fetchAll() as $r) {   // הערכים שהועתקו מהאתר האמיתי מוצפנים במפתח שלו ולכן לא נקראים כאן. כותבים ערכים מומצאים מחדש (גם בנק).
+      $has = fn($k) => trim((string)$r[$k]) !== ''; $biz = $has('biz_id') ? sprintf('%09d', 500000000 + $r['id']) : '';
+      $vals = [$f($biz), $f($has('bank') ? '12' : ''), $f($has('branch') ? '600' : ''), $f($has('account') ? sprintf('%07d', 1000000 + $r['id']) : '')]; if ($enc) $vals[] = pii_idx($biz); $vals[] = $r['id'];
+      $u->execute($vals); $n++; }
     $rep['חשבוניות לתשלום'] = $n; } catch (Throwable $x) {}
   // ---- מחיקת טקסט חופשי, קבצים ויומנים ----
   $del = 0; foreach (['student_files', 'note_files', 'doc_history', 'doc_jobs', 'doc_links', 'mailings', 'mailing_rcpt', 'reminders', 'notify_recipients', 'budget_docs', 'budget_masav', 'budget_pay_log', 'income_pending', 'sibling_leads', 'recovery_codes', 'login_attempts', 'backup_log'] as $t) {

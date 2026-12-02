@@ -38,3 +38,14 @@ function dec_bytes(string $blob, string $ctx): ?string {
 }
 function enc_text(string $s, string $ctx): string { return base64_encode(enc_bytes($s, $ctx)); }
 function dec_text(string $s, string $ctx): ?string { $b = base64_decode($s, true); return $b === false ? null : dec_bytes($b, $ctx); }
+
+// ---- הצפנת שדות רגישים בבסיס הנתונים (פרטי בנק, מספר עוסק) ----
+// ערך מוצפן נשמר כ-"E1:" ואחריו base64. ערך ישן שאינו מוצפן (לפני העדכון) נקרא כמות שהוא, כדי שלא יישבר דבר בחלון שבין הפריסה לעדכון מסד הנתונים.
+const PII_MARK = 'E1:';
+function pii_enc(string $v, string $ctx = 'pii:budget'): string { return $v === '' ? '' : PII_MARK . enc_text($v, $ctx); }
+function pii_dec(string $v, string $ctx = 'pii:budget'): string {
+  if (!str_starts_with($v, PII_MARK)) return $v;
+  return dec_text(substr($v, strlen(PII_MARK)), $ctx) ?? '';
+}
+/** אינדקס עיוור: ערך קבוע שמאפשר חיפוש שוויון בלי לשמור את הערך עצמו (HMAC עם מפתח נגזר). */
+function pii_idx(string $v, string $ctx = 'pii:idx'): string { $d = preg_replace('/\D/', '', $v) ?? ''; return $d === '' ? '' : hash_hmac('sha256', $d, derive_key($ctx)); }

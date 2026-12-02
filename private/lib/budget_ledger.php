@@ -37,7 +37,7 @@ function bl_suppliers(?array $range): array {
 /** כרטסת ספק: שורות עם יתרה רצה. מחזיר [rows, opening, totals, info] */
 function bl_ledger(string $name, ?array $range): array {
   $pdo = db(); $name = bl_canon($name); $E = []; $nm = bl_names($name); $ph = implode(',', array_fill(0, count($nm), '?'));
-  $q = $pdo->prepare("SELECT * FROM budget_payables WHERE TRIM(supplier) IN ($ph)"); $q->execute($nm); $pays = $q->fetchAll(); $ids = array_map(fn($r) => (int)$r['id'], $pays);
+  $q = $pdo->prepare("SELECT * FROM budget_payables WHERE TRIM(supplier) IN ($ph)"); $q->execute($nm); $pays = bpay_dec_all($q->fetchAll()); $ids = array_map(fn($r) => (int)$r['id'], $pays);
   $info = ['biz' => '', 'bank' => '', 'branch' => '', 'account' => '']; foreach (array_reverse($pays) as $p) { foreach ($info as $k => $_) if ($info[$k] === '' && ($k === 'biz' ? $p['biz_id'] : $p[$k]) !== '') $info[$k] = $k === 'biz' ? $p['biz_id'] : $p[$k]; }
   foreach ($pays as $p) {
     $d = $p['inv_date'] ?: substr((string)$p['created_at'], 0, 10); $st = $p['status'] === 'paid' ? 'שולמה' : ((float)$p['paid_amount'] > 0 ? 'שולמה חלקית' : 'ממתינה לתשלום');

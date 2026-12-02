@@ -57,7 +57,7 @@ page_head('אבטחה');
 <div class="card">
   <h2>האימות הדו-שלבי פעיל</h2>
   <p class="er">שמרו את קודי השחזור במקום בטוח (למשל מודפסים, או במנהל סיסמאות). הם מוצגים רק עכשיו. כל קוד עובד פעם אחת, ומשמש אם הטלפון אבד.</p>
-  <p style="font-size:20px;letter-spacing:2px;direction:ltr;text-align:right;line-height:2"><?php foreach ($codes as $c) echo e($c) . '<br>'; ?></p>
+  <p class="seccodes"><?php foreach ($codes as $c) echo e($c) . '<br>'; ?></p>
   <a class="btn" href="students.php">המשך למערכת</a>
 </div>
 <?php elseif (!$enabled): ?>
@@ -68,10 +68,10 @@ page_head('אבטחה');
     <li>התקינו בטלפון אפליקציית אימות, למשל <b>Google Authenticator</b> או <b>Microsoft Authenticator</b>.</li>
     <li>באפליקציה בחרו <b>הוספת חשבון</b> ואז <b>הזנת מפתח ידנית</b> (Enter a setup key). שם חשבון: Alma. הזינו את המפתח:</li>
   </ol>
-  <p style="font-size:22px;direction:ltr;text-align:right;letter-spacing:2px"><b><?= e($grp) ?></b></p>
+  <p class="secgrp"><b><?= e($grp) ?></b></p>
   <p class="mu">אם אתם פותחים את הדף ישירות בטלפון: <a href="<?= e($uri) ?>">הוספה אוטומטית לאפליקציה</a></p>
   <form method="post" autocomplete="off"><?= csrf_field() ?><input type="hidden" name="act" value="enable">
-    <p><label>הקוד בן 6 הספרות שמופיע באפליקציה<br><input name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="7" style="font-size:20px;letter-spacing:3px;text-align:center"></label></p>
+    <p><label>הקוד בן 6 הספרות שמופיע באפליקציה<br><input name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="7" class="codein"></label></p>
     <button>הפעלה</button>
   </form>
 </div>

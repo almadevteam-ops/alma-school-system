@@ -7,6 +7,21 @@ function bpay_ready(): bool {
   if ($ok === null) { try { $ok = (bool)db()->query("SHOW TABLES LIKE 'budget_payables'")->fetch() && (bool)db()->query("SHOW COLUMNS FROM budget_tx LIKE 'paid'")->fetch(); } catch (Throwable $t) { $ok = false; } }
   return $ok;
 }
+/** האם פרטי הבנק מוצפנים במסד (אחרי עדכון מסד הנתונים 051). לפני כן הכול נשמר ונקרא כמו בעבר. */
+function bpay_enc_ready(): bool { static $ok = null; if ($ok === null) { try { $ok = (bool)db()->query("SHOW COLUMNS FROM budget_payables LIKE 'biz_idx'")->fetch(); } catch (Throwable $t) { $ok = false; } } return $ok; }
+/** תוכן קובץ מס"ב שמור בהיסטוריה (כולל פרטי בנק): מוצפן כמו שאר הפרטים. קורא גם ערך ישן שאינו מוצפן. */
+function masav_payload_enc(array $p): string { $j = json_encode($p, JSON_UNESCAPED_UNICODE); return bpay_enc_ready() ? pii_enc($j, 'pii:masav') : $j; }
+function masav_payload(array $m): array { return json_decode(pii_dec((string)$m['payload'], 'pii:masav'), true) ?: []; }
+/** מפענחת את השדות הרגישים בשורה (או ברשימת שורות). */
+function bpay_dec(array $r): array { foreach (['bank', 'branch', 'account', 'biz_id'] as $k) if (isset($r[$k])) $r[$k] = pii_dec((string)$r[$k]); return $r; }
+function bpay_dec_all(array $rows): array { return array_map('bpay_dec', $rows); }
+/** ערכי הכתיבה לשדות הרגישים: [bank, branch, account, biz_id, biz_idx]. */
+function bpay_pii_vals(array $d): array {
+  $on = bpay_enc_ready(); $f = fn($k, $n) => $on ? pii_enc(mb_substr((string)($d[$k] ?? ''), 0, $n)) : mb_substr((string)($d[$k] ?? ''), 0, $n);
+  return [$f('bank', 3), $f('branch', 4), $f('account', 12), $f('biz_id', 20), $on ? pii_idx((string)($d['biz_id'] ?? '')) : ''];
+}
+/** תנאי חיפוש לפי מספר עוסק: [SQL, פרמטר]. */
+function bpay_biz_cond(string $b): array { return bpay_enc_ready() ? ["biz_idx = ?", pii_idx($b)] : ["biz_id = ?", $b]; }
 /** קופה קטנה (החזר לעובד/ת) זמינה רק אחרי עדכון מסד הנתונים. */
 function bpay_petty_ready(): bool { static $ok = null; if ($ok === null) { try { $ok = bpay_ready() && (bool)db()->query("SHOW COLUMNS FROM budget_payables LIKE 'reimburse_to'")->fetch(); } catch (Throwable $t) { $ok = false; } } return $ok; }
 function bdoc_dir(): string { $d = PRIV . '/storage/budget_docs'; if (!is_dir($d)) @mkdir($d, 0700, true); return $d; }
@@ -44,11 +59,12 @@ function bdoc_html(array $docs, string $self = ''): string {
 /** השלמה אוטומטית לספק חוזר: קטגוריה, יחידה ופרטי בנק מחשבוניות והוצאות קודמות של אותו ספק (רק לשדות ריקים). */
 function bpay_fill(array $d): array {
   $n = trim((string)($d['supplier'] ?? '')); $b = (string)($d['biz_id'] ?? ''); if ($n === '' && $b === '') return $d;
-  $q = db()->prepare("SELECT * FROM budget_payables WHERE (? <> '' AND biz_id = ?) OR (? <> '' AND supplier = ?) ORDER BY id DESC LIMIT 5"); $q->execute([$b, $b, $n, $n]); $prev = $q->fetchAll();
+  [$bc, $bv] = bpay_biz_cond($b);
+  $q = db()->prepare("SELECT * FROM budget_payables WHERE (? <> '' AND $bc) OR (? <> '' AND supplier = ?) ORDER BY id DESC LIMIT 5"); $q->execute([$bv, $bv, $n, $n]); $prev = bpay_dec_all($q->fetchAll());
   $rt = trim((string)($d['reimburse_to'] ?? ''));
   if ($rt !== '') {   // קופה קטנה: פרטי הבנק והת"ז הם של מי שמקבלת את ההחזר, לא של הספק
     $qp = db()->prepare('SELECT bank, branch, account, biz_id FROM budget_payables WHERE reimburse_to = ? ORDER BY id DESC LIMIT 5'); $qp->execute([$rt]);
-    foreach ($qp->fetchAll() as $r) { foreach (['bank', 'branch', 'account', 'biz_id'] as $k) if (($d[$k] ?? '') === '' && (string)$r[$k] !== '') $d[$k] = (string)$r[$k]; }
+    foreach (bpay_dec_all($qp->fetchAll()) as $r) { foreach (['bank', 'branch', 'account', 'biz_id'] as $k) if (($d[$k] ?? '') === '' && (string)$r[$k] !== '') $d[$k] = (string)$r[$k]; }
   }
   foreach ($prev as $r) {
     if ($rt === '') { foreach (['bank', 'branch', 'account'] as $k) if (($d[$k] ?? '') === '' && (string)$r[$k] !== '') $d[$k] = (string)$r[$k];
@@ -62,10 +78,12 @@ function bpay_fill(array $d): array {
 }
 function bpay_add(array $d, string $by): int {
   $d = bpay_fill($d); $d['unit'] = in_array((string)($d['unit'] ?? ''), budget_units(), true) ? (string)$d['unit'] : '';
+  [$pb, $pbr, $pa, $pz, $pi] = bpay_pii_vals($d);
   db()->prepare('INSERT INTO budget_payables (supplier, biz_id, bank, branch, account, ref, inv_date, due_date, descr, category, total, pay_now, created_by, created_at, unit) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')->execute([
-    mb_substr($d['supplier'], 0, 150), mb_substr($d['biz_id'], 0, 20), mb_substr($d['bank'], 0, 3), mb_substr($d['branch'], 0, 4), mb_substr($d['account'], 0, 12), mb_substr($d['ref'], 0, 60), $d['inv_date'] ?: null, $d['due_date'] ?: null,
+    mb_substr($d['supplier'], 0, 150), $pz, $pb, $pbr, $pa, mb_substr($d['ref'], 0, 60), $d['inv_date'] ?: null, $d['due_date'] ?: null,
     mb_substr($d['descr'], 0, 300), mb_substr($d['category'], 0, 100), $d['total'], $d['total'], mb_substr($by, 0, 100), now(), $d['unit']]);
   $id = (int)db()->lastInsertId();
+  if (bpay_enc_ready()) db()->prepare('UPDATE budget_payables SET biz_idx = ? WHERE id = ?')->execute([$pi, $id]);
   if (trim((string)($d['reimburse_to'] ?? '')) !== '' && bpay_petty_ready()) db()->prepare('UPDATE budget_payables SET reimburse_to = ? WHERE id = ?')->execute([mb_substr(trim((string)$d['reimburse_to']), 0, 150), $id]);
   return $id;
 }

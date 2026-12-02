@@ -49,8 +49,8 @@ page_head('כניסה', false);
   <?php if ($err) echo '<p class="er">' . e($err) . '</p>'; ?>
   <form method="post" autocomplete="off">
     <?= csrf_field() ?>
-    <p><label>שם משתמש<br><input name="u" required autofocus style="width:100%"></label></p>
-    <p><label>סיסמה<br><input name="p" type="password" required style="width:100%"></label></p>
+    <p><label>שם משתמש<br><input name="u" required autofocus class="w100"></label></p>
+    <p><label>סיסמה<br><input name="p" type="password" required class="w100"></label></p>
     <button>כניסה</button>
   </form>
 </div>
