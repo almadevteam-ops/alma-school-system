@@ -7,6 +7,7 @@ if (!print_ready()) { page_head('ניהול הדפסה'); echo '<h1>ניהול �
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   csrf_check(); $act = (string)($_POST['act'] ?? '');
   $sid = (int)($_POST['sid'] ?? 0); $stn = $sid ? print_station_get($sid) : null;
+  if ($stn && $u['role'] !== 'admin' && !in_array($sid, array_map(fn($x) => (int)$x['id'], print_allowed_stations((int)$u['id'])), true)) { $stn = null; $err = 'אין לך הרשאה לתחנה הזו.'; }
   if ($act === 'secflag' && $u['role'] === 'admin') {
     setting_set('print_sec_admin', isset($_POST['on']) ? '1' : '0', (string)$u['username']); audit('print_sec_admin', 'print', '', isset($_POST['on']) ? 'הופעלה הרשאת ניהול הדפסות למזכירות' : 'כובתה הרשאת ניהול הדפסות למזכירות');
     $msg = isset($_POST['on']) ? 'המזכירות יכולות לנהל תחנות, מדפסות ומכסות.' : 'ההרשאה למזכירות כובתה. הן ימשיכו לראות כרטיסים, דשבורדים ויומן.';
@@ -16,11 +17,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     else {
       $newKey = bin2hex(random_bytes(20)); $first = !print_stations();
       db()->prepare('INSERT INTO print_stations (name, owner_id, is_default, key_hash, printers, created_at) VALUES (?,?,?,?,?,?)')->execute([$nm, $own, $first ? 1 : 0, hash('sha256', $newKey), '[]', now()]);
-      $newSid = (int)db()->lastInsertId(); $newName = $nm; audit('print_station', 'print', (string)$newSid, 'נוספה תחנה: ' . $nm); $msg = 'התחנה נוספה. עכשיו מורידים את קובץ ההתקנה ומריצים אותו במחשב של התחנה.';
+      $newSid = (int)db()->lastInsertId(); print_station_key_store($newSid, $newKey); $newName = $nm; audit('print_station', 'print', (string)$newSid, 'נוספה תחנה: ' . $nm); $msg = 'התחנה נוספה. עכשיו מורידים את קובץ ההתקנה ומריצים אותו במחשב של התחנה.';
     }
   } elseif ($act === 'st_newkey' && $stn) {
     $newKey = bin2hex(random_bytes(20)); db()->prepare('UPDATE print_stations SET key_hash = ?, seen_at = 0 WHERE id = ?')->execute([hash('sha256', $newKey), $sid]);
-    $newSid = $sid; $newName = $stn['name']; audit('print_station_key', 'print', (string)$sid, 'מפתח חדש לתחנה: ' . $stn['name']); $msg = 'נוצר מפתח חדש לתחנה "' . $stn['name'] . '". הוא מוצג פעם אחת בלבד, והמפתח הקודם של התחנה הזו כבר לא תקף.';
+    print_station_key_store($sid, $newKey); $newSid = $sid; $newName = $stn['name']; audit('print_station_key', 'print', (string)$sid, 'מפתח חדש לתחנה: ' . $stn['name']); $msg = 'נוצר מפתח חדש לתחנה "' . $stn['name'] . '". הוא מוצג פעם אחת בלבד, והמפתח הקודם של התחנה הזו כבר לא תקף.';
+  } elseif ($act === 'st_keep' && $stn) {   // הורדת קובץ התקנה בלי ליצור מפתח חדש (המחשב המחובר ממשיך לעבוד)
+    $k = print_station_key($stn);
+    if ($k === null) { $newKey = bin2hex(random_bytes(20)); db()->prepare('UPDATE print_stations SET key_hash = ?, seen_at = 0 WHERE id = ?')->execute([hash('sha256', $newKey), $sid]); print_station_key_store($sid, $newKey); $msg = 'נוצר מפתח קבוע לתחנה. מעכשיו אפשר להוריד את קובץ ההתקנה שוב בלי ליצור מפתח חדש.'; audit('print_station_key', 'print', (string)$sid, 'מפתח קבוע לתחנה: ' . $stn['name']); }
+    else { $newKey = $k; $msg = 'קובץ ההתקנה מוכן. הוא משתמש באותו מפתח, כך שהמחשבים שכבר מחוברים ממשיכים לעבוד.'; }
+    $newSid = $sid; $newName = $stn['name'];
   } elseif ($act === 'st_save' && $stn) {
     $nm = mb_substr(trim((string)($_POST['name'] ?? '')), 0, 80); $own = (int)($_POST['owner'] ?? 0) ?: null;
     if ($nm === '') $err = 'צריך שם לתחנה.';
@@ -46,8 +52,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   }
 }
 print_housekeeping();
-$def = print_default_quota(); $stations = print_stations(); $owners = db()->query("SELECT id, display_name FROM users WHERE active = 1 AND role IN ('secretary','admin') ORDER BY display_name")->fetchAll();
-$teachers = db()->query("SELECT id, display_name, username, role, print_quota FROM users WHERE active = 1 AND role IN ('teacher','secretary','admin') ORDER BY FIELD(role,'teacher','secretary','admin'), display_name")->fetchAll();
+$def = print_default_quota(); $stations = $u['role'] === 'admin' ? print_stations() : print_allowed_stations((int)$u['id']); $owners = db()->query("SELECT id, display_name FROM users WHERE active = 1 AND role IN ('secretary','admin') ORDER BY display_name")->fetchAll();
+$teachers = db()->query("SELECT id, display_name, username, role, print_quota FROM users WHERE active = 1 AND role IN ('teacher','printer','secretary','admin') ORDER BY FIELD(role,'teacher','printer','secretary','admin'), display_name")->fetchAll();
 $used = []; foreach ($teachers as $t) $used[(int)$t['id']] = print_used((int)$t['id']);
 $jobs = db()->query('SELECT j.*, u.display_name who FROM print_jobs j LEFT JOIN users u ON u.id = j.user_id ORDER BY j.id DESC LIMIT 60')->fetchAll();
 $base = (isset($_SERVER['HTTPS']) ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? '') . '/app/print_agent.php';
@@ -75,7 +81,7 @@ page_head('הדפסות');
     <label>מזכירה שמדפיסה בה<select name="owner"><option value="">— אף אחת (ברירת מחדל) —</option><?php foreach ($owners as $o): ?><option value="<?= (int)$o['id'] ?>"<?= (int)$st['owner_id'] === (int)$o['id'] ? ' selected' : '' ?>><?= e($o['display_name']) ?></option><?php endforeach; ?></select></label>
     <button class="sec">שמירה</button></form>
   <p><?= $sa === null ? '<span class="er">עדיין לא התחברה.</span>' : ($sa < 300 ? '<span class="ok">מחוברת (פנתה לפני ' . (int)$sa . ' שניות)</span>' : '<span class="er">לא מחוברת: הפנייה האחרונה לפני ' . (int)round($sa / 60) . ' דקות.</span>') ?><?= (int)$st['is_default'] ? ' · <b>תחנת ברירת מחדל</b>' : '' ?></p>
-  <?php if (!$pls): ?><p class="mu">התחנה עוד לא דיווחה על מדפסות. אחרי שהסוכן יופעל במחשב שלה, רשימת המדפסות תופיע כאן ותוכלי לבחור.</p>
+  <?php if (!$pls): ?><p class="mu">התחנה עוד לא דיווחה על מדפסות. אחרי שהסוכן יופעל במחשב שלה, רשימת המדפסות תופיע כאן אוטומטית (תוך כדקה) ותוכלי לבחור.</p>
   <?php else: ?>
   <form method="post"><?= csrf_field() ?><input type="hidden" name="act" value="printer"><input type="hidden" name="sid" value="<?= $sid ?>">
     <p class="mu">המדפסות שהמחשב מזהה. סמני באיזו מהן להדפיס:</p>
@@ -85,7 +91,8 @@ page_head('הדפסות');
     <button>שמירת בחירה</button></form>
   <?php endif; ?>
   <div class="bar">
-    <form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="act" value="st_newkey"><input type="hidden" name="sid" value="<?= $sid ?>"><button class="sec">התקנה / חיבור מחדש של התחנה</button></form>
+    <form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="act" value="st_keep"><input type="hidden" name="sid" value="<?= $sid ?>"><button class="sec"><?= print_station_key($st) !== null ? 'הורדת קובץ התקנה (בלי לנתק)' : 'יצירת מפתח קבוע וקובץ התקנה' ?></button></form>
+    <form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="act" value="st_newkey"><input type="hidden" name="sid" value="<?= $sid ?>"><button class="sec" data-confirm="מפתח חדש מנתק את המחשב שמחובר כרגע לתחנה הזו עד שיתקינו בו מחדש. להמשיך?">מפתח חדש (מנתק את המחשב הנוכחי)</button></form>
     <?php if (!(int)$st['is_default']): ?><form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="act" value="st_default"><input type="hidden" name="sid" value="<?= $sid ?>"><button class="sec">הפיכה לברירת מחדל</button></form><?php endif; ?>
     <form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="act" value="st_del"><input type="hidden" name="sid" value="<?= $sid ?>"><button class="dg" data-confirm="למחוק את התחנה &quot;<?= e($st['name']) ?>&quot;?">מחיקה</button></form>
   </div>
@@ -96,7 +103,7 @@ page_head('הדפסות');
   <label>מזכירה שמדפיסה בה<select name="owner"><option value="">— אף אחת —</option><?php foreach ($owners as $o): ?><option value="<?= (int)$o['id'] ?>"><?= e($o['display_name']) ?></option><?php endforeach; ?></select></label>
   <button>הוספת תחנה</button>
 </form>
-<p class="mu">התקנה במחשב: לוחצים "התקנה / חיבור מחדש" בתחנה המתאימה, מורידים את קובץ ההתקנה ומריצים אותו באותו מחשב. יצירת מפתח חדש מנתקת רק את התחנה הזו; שאר התחנות ממשיכות לעבוד.</p>
+<p class="mu">התקנה במחשב: לוחצים "הורדת קובץ התקנה" בתחנה המתאימה ומריצים אותו באותו מחשב, פעם אחת בלבד. המפתח נשמר באתר, ולכן אין צורך ליצור מפתח חדש או להתקין שוב. המדפסות של המחשב מתעדכנות באתר מעצמן.</p>
 <form method="post" class="card"><?= csrf_field() ?><input type="hidden" name="act" value="quota">
   <h2>מכסת עמודים חודשית</h2>
   <p class="mu">עמודים כפול עותקים. עבודות שבוטלו או נכשלו לא נספרות. אפשר להשאיר שדה ריק כדי להשתמש בברירת המחדל.</p>

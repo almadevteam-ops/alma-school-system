@@ -139,8 +139,8 @@ function month_cells(array $s, bool $big = false): string {
   foreach ($s['status'] as $m => $x) {
     $amt = (float)$s['cov'][$m];
     if ($big) {
-      $t = $x === 'na' ? '–' : number_format($amt, fmod($amt, 1) == 0.0 ? 0 : 2);
-      $h .= '<div class="mb ' . $x . '" title="' . e(SCHOOL_MONTHS[$m] . ': ' . money($amt) . (isset($s['ma'][$m]) ? ' (חיוב מותאם: ' . money($s['ma'][$m]) . ')' : '')) . '"><small>' . e(SCHOOL_MONTHS[$m]) . '</small><b>' . e($t) . '</b></div>';
+      $t = $x === 'na' ? '–' : (($x === 'fut' && $amt < 0.004) ? 'עתידי' : number_format($amt, fmod($amt, 1) == 0.0 ? 0 : 2));   // חודש שעוד לא הגיע ולא שולם מראש: לא מציגים סכום שנראה כחוב
+      $h .= '<div class="mb ' . $x . '" title="' . e(SCHOOL_MONTHS[$m] . ($x === 'fut' && $amt < 0.004 ? ': חודש עתידי, עדיין לא לתשלום' : ': ' . money($amt)) . (isset($s['ma'][$m]) ? ' (חיוב מותאם: ' . money($s['ma'][$m]) . ')' : '')) . '"><small>' . e(SCHOOL_MONTHS[$m]) . '</small><b>' . e($t) . '</b></div>';
       continue;
     }
     $sym = ['paid' => '✓', 'part' => '½', 'none' => '·', 'na' => '–', 'wip' => '…', 'ref' => '↺', 'fut' => '·'][$x];
@@ -301,3 +301,16 @@ function gad_families(): array {
   foreach ($st->fetchAll() as $r) $o[(int)$r['id']] = $r;
   return $o;
 }
+
+/** סיווג תיק לפי חודשים נבחרים: paid = שילמו הכול · part = שילמו חלקית · none = לא שילמו כלל · fut = עוד לא הגיע זמנם · null = אין חיוב בחודשים אלה. משמש את הדשבורד ואת רשימת הגבייה. */
+function collection_class(array $d, array $pick): ?string {
+  $fx = 0.0; $due = 0; $dueFull = 0; $dueAny = 0;
+  foreach ($d['status'] as $m => $st) {
+    if ($st === 'na' || !in_array($m, $pick, true)) continue;
+    $ex = $d['mo'][$m] ?? $d['monthly']; $co = min((float)$d['cov'][$m], $ex); $fx += $ex;
+    if ($st !== 'fut') { $due++; if ($st === 'paid') $dueFull++; if ($co > 0.004) $dueAny++; }
+  }
+  if ($fx <= 0.004) return null;
+  return $due === 0 ? 'fut' : ($dueFull === $due ? 'paid' : ($dueAny > 0 ? 'part' : 'none'));
+}
+const COLLECTION_CLASSES = ['paid' => 'שילמו הכול', 'part' => 'שילמו חלקית', 'none' => 'לא שילמו כלל', 'fut' => 'עוד לא הגיע זמנם'];

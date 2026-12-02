@@ -4,7 +4,7 @@ require_role(['admin']);
 try { bpay_remind_lazy(); bdrive_lazy(); } catch (Throwable $t) {}
 $f = budget_filters(); [$wh, $a] = budget_where(['range' => $f['range'], 'unit' => $f['unit'], 'month' => $f['month']]); $units = budget_units();
 $one = function (string $sql, array $p = []) { $q = db()->prepare($sql); $q->execute($p); return $q->fetchAll(); };
-$t = $one("SELECT SUM(CASE WHEN is_income=0 THEN amount ELSE 0 END) ex, SUM(CASE WHEN is_income=1 THEN amount ELSE 0 END) inc, COUNT(*) n, SUM(category='') un_n, SUM(CASE WHEN category='' AND is_income=0 THEN amount ELSE 0 END) un_s, SUM(is_income=0 AND has_invoice=0) ni, SUM(is_income=0 AND has_receipt=0) nr FROM budget_tx $wh", $a)[0];
+$t = $one("SELECT SUM(CASE WHEN is_income=0 THEN amount ELSE 0 END) ex, SUM(CASE WHEN is_income=1 THEN amount ELSE 0 END) inc, COUNT(*) n, SUM(category='') un_n, SUM(CASE WHEN category='' AND is_income=0 THEN amount ELSE 0 END) un_s, SUM(is_income=0 AND has_invoice=0 AND doc_na=0) ni, SUM(is_income=0 AND has_receipt=0 AND doc_na=0) nr FROM budget_tx $wh", $a)[0];
 $ex = (float)$t['ex']; $inc = (float)$t['inc']; $n = (int)$t['n'];
 $byUnit = $one("SELECT unit k, SUM(amount) s FROM budget_tx $wh" . ($wh ? ' AND' : ' WHERE') . " is_income=0 GROUP BY unit ORDER BY s DESC", $a);
 $byCat = $one("SELECT IF(category='','לא משויך',category) k, SUM(amount) s FROM budget_tx $wh" . ($wh ? ' AND' : ' WHERE') . " is_income=0 GROUP BY category ORDER BY s DESC", $a);
@@ -24,10 +24,10 @@ page_head('תקציב – סיכום');
 <div class="card"><p>אין עדיין תנועות בתקופה הזאת. אפשר <a href="<?= e($lnk(['add' => 1])) ?>">להוסיף הוצאה או הכנסה</a>, או <a href="budget_tx.php?<?= e(http_build_query($yq)) ?>#imp">לייבא קובץ Excel / CSV</a> עם העמודות: תאריך, שם, תיאור, אסמכתה, סכום, קטגוריה, יחידה, סוג.</p></div>
 <?php else: ?>
 <div class="tiles">
-  <div class="tile"><span class="mu">סה"כ הוצאות</span><b><?= e(budget_money0($ex)) ?></b></div>
-  <div class="tile"><span class="mu">סה"כ הכנסות</span><b class="ok"><?= e(budget_money0($inc)) ?></b></div>
+  <a class="tile tl" href="<?= e($lnk(['type' => 'out'])) ?>" title="לרשימת התנועות"><span class="mu">סה"כ הוצאות</span><b><?= e(budget_money0($ex)) ?></b></a>
+  <a class="tile tl" href="<?= e($lnk(['type' => 'in'])) ?>" title="לרשימת התנועות"><span class="mu">סה"כ הכנסות</span><b class="ok"><?= e(budget_money0($inc)) ?></b></a>
   <div class="tile"><span class="mu">יתרה (הכנסות פחות הוצאות)</span><b class="<?= $inc - $ex < 0 ? 'er' : 'ok' ?>"><?= e(budget_money0($inc - $ex)) ?></b></div>
-  <div class="tile"><span class="mu">מספר תנועות</span><b><?= $n ?></b></div>
+  <a class="tile tl" href="<?= e($lnk([])) ?>" title="לרשימת התנועות"><span class="mu">מספר תנועות</span><b><?= $n ?></b></a>
   <div class="tile"><span class="mu">קטגוריה מובילה</span><b><?= $byCat ? e($byCat[0]['k']) : '-' ?></b></div>
   <div class="tile"><span class="mu">ממתין לשיוך</span><b><a href="<?= e($lnk(['cat' => '__un'])) ?>"><?= (int)$t['un_n'] ?></a></b><span class="mu"><?= e(budget_money0($t['un_s'])) ?> הוצאות</span></div>
   <div class="tile"><span class="mu">הוצאות בלי חשבונית / בלי קבלה</span><b><a href="<?= e($lnk(['type' => 'out', 'doc' => 'ni'])) ?>"><?= (int)$t['ni'] ?></a> / <a href="<?= e($lnk(['type' => 'out', 'doc' => 'nr'])) ?>"><?= (int)$t['nr'] ?></a></b></div>

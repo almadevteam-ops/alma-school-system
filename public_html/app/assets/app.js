@@ -1384,3 +1384,11 @@
     chain.then(function () { stat.textContent = 'הסתיים: ' + okN + ' טושטשו' + (skipN ? ', ' + skipN + ' דולגו' : '') + '.'; b.disabled = false; });
   });
 })();
+
+// כפתור "חזרה לעמוד הקודם": מוצג כשיש עמוד קודם בהיסטוריית הדפדפן
+(function () {
+  var b = document.querySelector('[data-back]'); if (!b) return;
+  var ok = false; ok = history.length > 1;   // (ה-Referer חסום במדיניות האבטחה, ולכן לא ניתן לבדוק מאיפה הגענו)
+  if (!ok) return;
+  b.hidden = false; b.addEventListener('click', function () { history.back(); });
+})();

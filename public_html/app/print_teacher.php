@@ -10,7 +10,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   csrf_check(); $act = (string)($_POST['act'] ?? '');
   if ($act === 'send') {
     if (!once_take('print')) redirect('print_teacher.php?id=' . $tid . '&msg=' . rawurlencode('ההדפסה כבר נשלחה.'));
-    [$jid, $e] = print_submit($_FILES['pdf'] ?? [], $tid, (int)($_POST['copies'] ?? 1), isset($_POST['duplex']), (string)($_POST['paper'] ?? 'A4'), (int)$u['id']);
+    [$jid, $e] = print_submit($_FILES['pdf'] ?? [], $tid, (int)($_POST['copies'] ?? 1), isset($_POST['duplex']), (string)($_POST['paper'] ?? 'A4'), (int)$u['id'], (int)($_POST['station'] ?? 0) ?: null);
     if ($jid) {
       $j = db()->prepare('SELECT pages, copies, orig_name FROM print_jobs WHERE id = ?'); $j->execute([$jid]); $j = $j->fetch();
       audit('print_submit', 'print', (string)$jid, $j['orig_name'] . ' · ' . $j['pages'] . ' עמ׳ × ' . $j['copies'] . ' · בשם ' . $t['display_name']);
@@ -26,7 +26,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   }
 }
 $quota = print_quota_of($tid); $used = print_used($tid); $left = max(0, $quota - $used); $pc = $quota > 0 ? min(100, (int)round($used / $quota * 100)) : 100;
-$stn = print_station_for($tid, (int)$u['id']);
+$allowed = print_allowed_stations((int)$u['id']); $stn = print_station_for($tid, (int)$u['id']);
 $from = $ym . '-01 00:00:00'; $to = date('Y-m-d H:i:s', strtotime($from . ' +1 month'));
 $q = db()->prepare('SELECT j.*, b.display_name by_name FROM print_jobs j LEFT JOIN users b ON b.id = j.by_user_id WHERE j.user_id = ? AND j.created_at >= ? AND j.created_at < ? ORDER BY j.id DESC LIMIT 100'); $q->execute([$tid, $from, $to]); $jobs = $q->fetchAll();
 page_head('כרטיס מורה: ' . $t['display_name']);
@@ -47,6 +47,7 @@ page_head('כרטיס מורה: ' . $t['display_name']);
 <form method="post" enctype="multipart/form-data" class="card prf"><?= csrf_field() ?><?= once_field('print') ?><input type="hidden" name="act" value="send"><input type="hidden" name="id" value="<?= $tid ?>">
   <h3 class="wide">הדפסה בשם <?= e($t['display_name']) ?></h3>
   <label class="wide">קובץ PDF להדפסה (עד 20MB)<input type="file" name="pdf" required accept="application/pdf,.pdf"></label>
+  <?php if (count($allowed) > 1): ?><label>תחנת הדפסה<select name="station"><?php foreach ($allowed as $st): ?><option value="<?= (int)$st['id'] ?>"<?= $stn && (int)$stn['id'] === (int)$st['id'] ? ' selected' : '' ?>><?= e($st['name']) ?><?= print_station_ok($st) ? '' : ' (לא מחוברת)' ?></option><?php endforeach; ?></select></label><?php endif; ?>
   <label>מספר עותקים<input type="number" name="copies" value="1" min="1" max="<?= PRINT_MAX_COPIES ?>" required></label>
   <label>גודל נייר<select name="paper"><option value="A4">A4</option><option value="A3">A3</option></select></label>
   <label class="chk"><input type="checkbox" name="duplex" value="1" checked> הדפסה דו־צדדית</label>

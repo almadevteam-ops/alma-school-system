@@ -6,7 +6,7 @@ const PRINT_MAX_BYTES = 20 * 1024 * 1024;
 const PRINT_MAX_PAGES = 200;
 const PRINT_MAX_COPIES = 50;
 const PRINT_MAX_QUEUED = 10;
-const PRINT_ROLES = ['admin', 'secretary', 'teacher'];
+const PRINT_ROLES = ['admin', 'secretary', 'teacher', 'printer'];
 const PRINT_STATUS = ['queued' => 'ממתינה', 'printing' => 'מודפסת עכשיו', 'done' => 'הודפסה', 'failed' => 'נכשלה', 'cancelled' => 'בוטלה'];
 const PRINT_STUCK_MIN = 15;
 
@@ -48,7 +48,7 @@ function pdf_pages(string $b): ?int {
 function pdf_encrypted(string $b): bool { return (bool)preg_match('/\/Encrypt\s+\d+\s+\d+\s+R|\/Encrypt\s*<</', $b); }
 
 /** שומרת עבודת הדפסה. מחזירה [id, '']  או [0, 'הודעת שגיאה']. */
-function print_submit(array $f, int $uid, int $copies, bool $duplex, string $paper, ?int $by = null): array {
+function print_submit(array $f, int $uid, int $copies, bool $duplex, string $paper, ?int $by = null, ?int $stationId = null): array {
   if (!print_ready()) return [0, 'צריך להריץ "עדכון מסד נתונים".'];
   if (($f['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) return [0, upload_error_text((int)($f['error'] ?? UPLOAD_ERR_NO_FILE))];
   if (!is_uploaded_file($f['tmp_name']) && !(defined('TESTING_UPLOADS') && TESTING_UPLOADS)) return [0, 'קובץ לא תקין.'];
@@ -70,7 +70,7 @@ function print_submit(array $f, int $uid, int $copies, bool $duplex, string $pap
   $stored = bin2hex(random_bytes(16)); $path = PRIV . '/storage/' . $stored . '.bin';
   if (file_put_contents($path, enc_bytes($plain, 'print:' . $stored), LOCK_EX) === false) return [0, 'שמירת הקובץ נכשלה.'];
   @chmod($path, 0600);
-  $st = print_station_for($uid, $by);
+  $st = print_station_for($uid, $by, $stationId);
   try {
     db()->prepare('INSERT INTO print_jobs (station_id, user_id, by_user_id, orig_name, stored, size, pages, copies, duplex, paper, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
       ->execute([$st ? (int)$st['id'] : null, $uid, ($by !== null && $by !== $uid) ? $by : null, clean_name((string)$f['name']), $stored, $size, $pages, $copies, $duplex ? 1 : 0, $paper, 'queued', now()]);
@@ -110,6 +110,7 @@ function print_tabs(string $cur): void {
   $u = user(); if (!$u || !in_array($u['role'], ['admin', 'secretary'], true)) return;
   $tabs = ['print.php' => 'שליחה להדפסה', 'print_teachers.php' => 'כרטיסי מורות', 'print_dash.php' => 'דשבורדים חודשיים', 'print_log.php' => 'כל ההדפסות'];
   if (print_can_manage($u)) $tabs['print_admin.php'] = 'מדפסת, מכסות ויומן';
+  if (print_can_add_users($u)) $tabs['print_users.php'] = 'משתמשות הדפסה';
   echo '<nav class="prtabs" aria-label="הדפסות">';
   foreach ($tabs as $f => $l) echo '<a href="' . $f . '"' . ($f === $cur ? ' class="on" aria-current="page"' : '') . '>' . e($l) . '</a>';
   echo '</nav>';
@@ -171,11 +172,34 @@ function print_jobs_table(array $jobs, bool $cancel = true): void {
 /** תחנות הדפסה (מחשב + מדפסת). */
 function print_stations(): array { try { return db()->query('SELECT s.*, u.display_name owner_name FROM print_stations s LEFT JOIN users u ON u.id = s.owner_id ORDER BY s.is_default DESC, s.id')->fetchAll(); } catch (Throwable $t) { return []; } }
 function print_station_get(int $id): ?array { $q = db()->prepare('SELECT * FROM print_stations WHERE id = ?'); $q->execute([$id]); return $q->fetch() ?: null; }
-/** התחנה שבה מודפסת עבודה של $uid שנשלחה ע"י $by: התחנה של השולחת, ואם אין לה אז תחנת ברירת המחדל. */
-function print_station_for(int $uid, ?int $by = null): ?array {
-  foreach (array_unique([$by ?? $uid, $uid]) as $x) { $q = db()->prepare('SELECT * FROM print_stations WHERE owner_id = ? ORDER BY id LIMIT 1'); $q->execute([$x]); if ($r = $q->fetch()) return $r; }
+/** התחנות שמשתמשת רשאית להדפיס בהן: מנהלת כל התחנות; אחרות: התחנה שלה (owner) ועוד תחנות שהמנהלת סימנה במשתמשים; אם אין אף אחת, תחנת ברירת המחדל. */
+function print_allowed_stations(int $uid): array {
+  static $cache = [];
+  if (isset($cache[$uid])) return $cache[$uid];
+  $all = print_stations(); if (!$all) return $cache[$uid] = [];
+  $q = db()->prepare('SELECT role FROM users WHERE id = ?'); $q->execute([$uid]); if ($q->fetchColumn() === 'admin') return $cache[$uid] = $all;
+  $ids = [];
+  foreach ($all as $st) if ((int)$st['owner_id'] === $uid) $ids[(int)$st['id']] = true;
+  try { $l = db()->prepare('SELECT station_id FROM print_station_users WHERE user_id = ?'); $l->execute([$uid]); foreach ($l->fetchAll(PDO::FETCH_COLUMN) as $x) $ids[(int)$x] = true; } catch (Throwable $t) { }
+  $out = array_values(array_filter($all, fn($st) => isset($ids[(int)$st['id']])));
+  if (!$out) { foreach ($all as $st) if ((int)$st['is_default'] === 1) { $out = [$st]; break; } if (!$out) $out = [$all[0]]; }
+  return $cache[$uid] = $out;
+}
+/** התחנה שבה מודפסת עבודה של $uid שנשלחה ע"י $by. $want = תחנה שנבחרה בטופס: תתקבל רק אם השולחת רשאית אליה. ללא בחירה: התחנה של השולחת, ואם אין אז ברירת המחדל. */
+function print_station_for(int $uid, ?int $by = null, ?int $want = null): ?array {
+  $sender = $by ?? $uid; $allowed = print_allowed_stations($sender);
+  if ($want) foreach ($allowed as $st) if ((int)$st['id'] === $want) return $st;
+  foreach ($allowed as $st) if ((int)$st['owner_id'] === $sender) return $st;
+  if ($allowed) return $allowed[0];
   return db()->query('SELECT * FROM print_stations ORDER BY is_default DESC, id LIMIT 1')->fetch() ?: null;
 }
+/** מזכירות שהמנהלת הסמיכה להוסיף משתמשות הדפסה (מדפסות בלבד). */
+function print_user_mgr_ids(): array { return array_values(array_filter(array_map('intval', explode(',', setting_get('print_user_mgrs', ''))))); }
+function print_can_add_users(?array $u = null): bool { $u = $u ?? user(); if (!$u) return false; return $u['role'] === 'admin' || ($u['role'] === 'secretary' && in_array((int)$u['id'], print_user_mgr_ids(), true)); }
+/** מפתח התחנה (מוצפן בבסיס הנתונים) או null אם עוד לא נשמר. */
+function print_station_key(array $st): ?string { $k = (string)($st['key_enc'] ?? ''); if ($k === '') return null; $v = dec_text($k, 'print:stkey'); return ($v !== null && preg_match('/^[0-9a-f]{20,64}$/', $v)) ? $v : null; }
+function print_station_key_store(int $sid, string $key): void { try { db()->prepare('UPDATE print_stations SET key_enc = ? WHERE id = ?')->execute([enc_text($key, 'print:stkey'), $sid]); } catch (Throwable $t) { } }
+
 /** שניות מאז הפנייה האחרונה של התחנה, או null אם מעולם לא. */
 function print_station_age(?array $s): ?int { $t = (int)($s['seen_at'] ?? 0); return $t > 0 ? time() - $t : null; }
 function print_station_ok(?array $s): bool { $a = print_station_age($s); return $a !== null && $a < 300; }

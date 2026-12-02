@@ -5,6 +5,21 @@ if (!bpay_ready() || !bplan_ready()) { page_head('תקציב – התאמת בנ
 $flash = function (string $m, bool $ok = true) use ($self) { $_SESSION['rcmsg'] = [$ok, $m]; redirect($self); };
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   csrf_check(); $act = (string)($_POST['act'] ?? ''); $id = (int)($_POST['id'] ?? 0);
+  if (($act === 'nal' || $act === 'unna' || $act === 'unrule') && !budget_nodoc_ready()) $flash('צריך להריץ "עדכון מסד נתונים" תחילה.', false);
+  if ($act === 'nal') {   // לא נדרש מסמך, ולזכור: שם התנועה הופך לכלל שיסמן אוטומטית תנועות דומות בעתיד
+    $q = $pdo->prepare('SELECT name FROM budget_tx WHERE id = ? AND is_income = 0'); $q->execute([$id]); $nm = (string)$q->fetchColumn();
+    $pdo->prepare('UPDATE budget_tx SET doc_na = 1, updated_at = ? WHERE id = ? AND is_income = 0')->execute([now(), $id]);
+    $new = $nm !== '' && budget_nodoc_learn($nm); $sw = $new ? budget_nodoc_sweep() : 0;
+    audit('budget_recon_nal', 'budget', (string)$id, $new ? 'נלמד כלל: ' . $nm : ''); $flash($new ? 'סומן, והמערכת למדה: תנועות בשם "' . $nm . '" לא ידרשו חשבונית' . ($sw ? ' (סומנו עוד ' . $sw . ' תנועות קיימות).' : '.') : 'סומן שאין צורך במסמך.');
+  }
+  if ($act === 'unna') {   // החזרה: התנועה דורשת מסמך, ולא תסומן שוב אוטומטית
+    $pdo->prepare('UPDATE budget_tx SET doc_na = 0, doc_auto = 0, doc_lock = 1, updated_at = ? WHERE id = ? AND is_income = 0')->execute([now(), $id]); audit('budget_recon_unna', 'budget', (string)$id, ''); $flash('התנועה חזרה לרשימת התנועות שדורשות מסמך.');
+  }
+  if ($act === 'unrule') {   // מחיקת כלל שנלמד, ושחרור התנועות שסומנו בגללו
+    $q = $pdo->prepare('DELETE FROM budget_nodoc_rules WHERE id = ?'); $q->execute([$id]); $back = 0;
+    foreach ($pdo->query('SELECT id, name, descr, category FROM budget_tx WHERE doc_auto = 1')->fetchAll() as $r) if (budget_nodoc_why((string)$r['name'], (string)$r['descr'], (string)$r['category'], true) === null) { $pdo->prepare('UPDATE budget_tx SET doc_na = 0, doc_auto = 0 WHERE id = ?')->execute([(int)$r['id']]); $back++; }
+    audit('budget_nodoc_rule_del', 'budget', (string)$id, ''); $flash('הכלל נמחק' . ($back ? ' (' . $back . ' תנועות חזרו לרשימת החסרים).' : '.'));
+  }
   if ($act === 'na' || $act === 'has') {
     $pdo->prepare($act === 'na' ? 'UPDATE budget_tx SET doc_na = 1, updated_at = ? WHERE id = ? AND is_income = 0' : 'UPDATE budget_tx SET has_invoice = 1, updated_at = ? WHERE id = ? AND is_income = 0')->execute([now(), $id]);
     audit('budget_recon_' . $act, 'budget', (string)$id, ''); $flash($act === 'na' ? 'סומן שאין צורך במסמך.' : 'סומן שהחשבונית קיימת.');
@@ -40,6 +55,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   redirect($self);
 }
 $msg = $_SESSION['rcmsg'] ?? null; unset($_SESSION['rcmsg']);
+try { $sw = budget_nodoc_sweep(); if ($sw && !$msg) { $msg = [true, 'זוהו אוטומטית ' . $sw . ' תנועות שלא דורשות חשבונית (החזר מסב, עמלות בנק ועוד). אפשר לבדוק ולהחזיר במקטע "זוהו אוטומטית" למטה.']; audit('budget_nodoc_auto', 'budget', '', $sw . ' תנועות'); } } catch (Throwable $t) { error_log('[alma] nodoc sweep: ' . $t->getMessage()); }
+$nd = budget_nodoc_ready(); $autoN = $nd ? (int)$pdo->query('SELECT COUNT(*) FROM budget_tx WHERE doc_auto = 1 AND doc_na = 1')->fetchColumn() : 0;
+$autos = !$nd ? [] : $pdo->query('SELECT id, tx_date, name, descr, category, amount FROM budget_tx WHERE doc_auto = 1 AND doc_na = 1 ORDER BY tx_date DESC, id DESC LIMIT 60')->fetchAll();
+$learned = !$nd ? [] : $pdo->query('SELECT id, kw FROM budget_nodoc_rules ORDER BY kw')->fetchAll();
 $limit = 300;
 $miss = $pdo->query("SELECT t.* FROM budget_tx t WHERE t.is_income = 0 AND t.doc_na = 0 AND t.has_invoice = 0 AND t.has_receipt = 0 AND t.payable_id IS NULL AND NOT EXISTS (SELECT 1 FROM budget_docs d WHERE d.tx_id = t.id) ORDER BY t.tx_date DESC, t.id DESC LIMIT $limit")->fetchAll();
 $missN = (int)$pdo->query("SELECT COUNT(*) FROM budget_tx t WHERE t.is_income = 0 AND t.doc_na = 0 AND t.has_invoice = 0 AND t.has_receipt = 0 AND t.payable_id IS NULL AND NOT EXISTS (SELECT 1 FROM budget_docs d WHERE d.tx_id = t.id)")->fetchColumn();
@@ -82,7 +101,7 @@ page_head('תקציב – התאמת בנק');
 <div class="card"><h2>א. חשבוניות פתוחות שנראה שכבר שולמו</h2>
 <p class="mu">הצעות התאמה בין חשבונית לתשלום לבין תנועת בנק או אשראי (לפי סכום, תאריך ושם הספק). לחיצה על "התאמה" תסמן את החשבונית כשולמה, תצמיד אותה לתנועה, ולא תיצור תנועה כפולה.</p>
 <?php if (!$match): ?><p class="ok">אין כרגע הצעות התאמה.</p><?php else: ?>
-<div class="sc"><table><tr><th>חשבונית</th><th>יתרה</th><th>תנועה מוצעת</th><th></th></tr>
+<div class="sc stk"><table><tr><th>חשבונית</th><th>יתרה</th><th>תנועה מוצעת</th><th></th></tr>
 <?php foreach ($pays as $p): if (empty($match[(int)$p['id']])) continue; $rem = round((float)$p['total'] - (float)$p['paid_amount'], 2); $first = true;
   foreach ($match[(int)$p['id']] as $m): $t = $m['t']; ?>
 <tr><?php if ($first): ?><td rowspan="<?= count($match[(int)$p['id']]) ?>"><b><?= e($p['supplier']) ?></b><br><span class="mu"><?= $p['ref'] !== '' ? 'חשבונית ' . e($p['ref']) . ' · ' : '' ?><?= $p['inv_date'] ? e(date('d/m/Y', strtotime($p['inv_date']))) : '' ?></span></td><td class="n" rowspan="<?= count($match[(int)$p['id']]) ?>"><?= e(budget_money($rem)) ?></td><?php $first = false; endif; ?>
@@ -111,10 +130,19 @@ page_head('תקציב – התאמת בנק');
 <div class="card"><h2>ב. הוצאות בלי חשבונית או קבלה <span class="mu">(<?= $missN ?><?= $missN > $limit ? ', מוצגות ' . $limit . ' האחרונות' : '' ?>)</span></h2>
 <p class="mu">אפשר לצרף חשבונית, לסמן שהיא קיימת (נשמרת במקום אחר), או לסמן שאין צורך במסמך (למשל עמלת בנק).</p>
 <?php if (!$miss): ?><p class="ok">לכל ההוצאות יש מסמך. כל הכבוד!</p><?php else: ?>
-<div class="sc"><table><tr><th>תאריך</th><th>שם</th><th>קטגוריה</th><th>סכום</th><th>פעולה</th></tr>
+<div class="sc stk"><table><tr><th>תאריך</th><th>שם</th><th>קטגוריה</th><th>סכום</th><th>פעולה</th></tr>
 <?php foreach ($miss as $t): ?>
 <tr><td><?= e(date('d/m/Y', strtotime($t['tx_date']))) ?></td><td><?= e($t['name']) ?></td><td><?= $t['category'] === '' ? '<span class="mu">לא משויך</span>' : e($t['category']) ?></td><td class="n"><?= e(budget_money((float)$t['amount'])) ?></td>
 <td><form method="post" enctype="multipart/form-data" class="inl"><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$t['id'] ?>"><input type="hidden" name="act" value="up"><input type="file" name="file" accept="application/pdf,image/*" required aria-label="קובץ חשבונית"><button class="sec">צירוף</button></form>
-<form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$t['id'] ?>"><button class="sec" name="act" value="has">החשבונית קיימת</button> <button class="sec" name="act" value="na">לא נדרש מסמך</button></form></td></tr>
+<form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$t['id'] ?>"><button class="sec" name="act" value="has">החשבונית קיימת</button> <button class="sec" name="act" value="na">לא נדרש מסמך</button> <button class="sec" name="act" value="nal" title="ויסמן אוטומטית תנועות בשם הזה בעתיד">לא נדרש, זכור לעתיד</button></form></td></tr>
 <?php endforeach; ?></table></div><?php endif; ?></div>
+<?php if ($nd): ?><div class="card"><h2>ג. זוהו אוטומטית כלא דורשות חשבונית (<?= $autoN ?>)</h2>
+<p class="mu">תנועות כמו החזר מסב, החזר גבייה, עמלות בנק, ריבית ומשיכות מזומן אין להן חשבונית, ולכן המערכת מסמנת אותן לבד ולא סופרת אותן כחסרות. אם סימנה משהו בטעות, "דורשת חשבונית" מחזיר אותו לרשימה ולא יסומן שוב. כשלוחצים "לא נדרש, זכור לעתיד" ברשימה שלמעלה, המערכת לומדת את השם ומסמנת אותו לבד מכאן והלאה.</p>
+<?php if (!$autos): ?><p class="mu">עוד לא זוהו תנועות.</p><?php else: ?>
+<div class="sc stk"><table><tr><th>תאריך</th><th>שם</th><th>סיבה</th><th>סכום</th><th></th></tr>
+<?php foreach ($autos as $t): ?><tr><td><?= e(date('d/m/Y', strtotime($t['tx_date']))) ?></td><td><?= e($t['name']) ?></td><td><?= e((string)budget_nodoc_why((string)$t['name'], (string)$t['descr'], (string)$t['category'])) ?></td><td class="n"><bdi dir="ltr"><?= e(budget_money($t['amount'])) ?></bdi></td>
+<td><form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="act" value="unna"><input type="hidden" name="id" value="<?= (int)$t['id'] ?>"><button class="sec">דורשת חשבונית</button></form></td></tr><?php endforeach; ?></table></div>
+<?php if ($autoN > count($autos)): ?><p class="mu">מוצגות 60 האחרונות מתוך <?= $autoN ?>.</p><?php endif; endif; ?>
+<?php if ($learned): ?><h3>כללים שנלמדו</h3><p><?php foreach ($learned as $r): ?><form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="act" value="unrule"><input type="hidden" name="id" value="<?= (int)$r['id'] ?>"><span class="chip"><?= e($r['kw']) ?> <button class="lnk" title="מחיקת הכלל">✕</button></span></form> <?php endforeach; ?></p><?php endif; ?>
+</div><?php endif; ?>
 <?php page_foot();

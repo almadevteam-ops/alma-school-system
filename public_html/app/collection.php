@@ -62,6 +62,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['act'] ?? '') === 'create_a
 }
 $q = trim((string)($_GET['q'] ?? '')); $f = (string)($_GET['f'] ?? 'all'); $mm = (string)($_GET['m'] ?? '');
 $view = ($_GET['v'] ?? '') === 'calls' ? 'calls' : 'table'; $kind = (string)($_GET['k'] ?? ''); $min = max(0, (float)str_replace(',', '', (string)($_GET['min'] ?? '')));
+$dc = (string)($_GET['dc'] ?? ''); if (!isset(COLLECTION_CLASSES[$dc])) $dc = '';   // סינון לפי סיווג תיק (מגיע מלחיצה על כרטיס בדשבורד)
+$dm = array_values(array_unique(array_filter(array_map('intval', (array)($_GET['dm'] ?? [])), fn($x) => $x >= 1 && $x <= 12))) ?: range(1, 12);
 $sorts = ['name' => 'לפי שם', 'bal' => 'יתרה (מהגבוהה)', 'late' => 'פיגור היום (מהגבוה)', 'behind' => 'חודשי פיגור (מהרב)']; $sort = (string)($_GET['s'] ?? ($view === 'calls' ? 'late' : 'name')); if (!isset($sorts[$sort])) $sort = 'name';
 $w = []; $a = [];
 if ($q !== '') { $w[] = '(f.name LIKE ? OR EXISTS (SELECT 1 FROM students s2 WHERE s2.family_id = f.id AND s2.name LIKE ?))'; $l = '%' . $q . '%'; array_push($a, $l, $l); }
@@ -73,6 +75,7 @@ $sql = 'SELECT f.id, f.name, f.monthly, f.months, f.method, f.collect_day, f.dis
 $st = db()->prepare($sql); $st->execute($a); $fams = $st->fetchAll();
 $data = collection_data(array_map(fn($r) => (int)$r['id'], $fams));
 $nedMis = []; if (in_array($u['role'], ['admin', 'secretary'], true)) foreach (nedarim_links(array_map(fn($r) => (int)$r['id'], $fams)) as $nf => $nls) foreach ($nls as $nr) if (abs((float)($data[$nf]['monthly'] ?? 0) - (float)$nr['amount']) > 0.004) $nedMis[$nf] = true;
+if ($dc !== '') $fams = array_values(array_filter($fams, fn($r) => $r['names'] !== null && collection_class($data[(int)$r['id']], $dm) === $dc));   // כמו בדשבורד: רק תיקים שיש בהם תלמידה פעילה
 if ($f === 'debt') $fams = array_values(array_filter($fams, fn($r) => $data[(int)$r['id']]['balance'] > 0.004));
 elseif ($f === 'clear') $fams = array_values(array_filter($fams, fn($r) => $data[(int)$r['id']]['balance'] <= 0.004));
 $arr = []; foreach ($fams as $r) $arr[(int)$r['id']] = collection_arrears($data[(int)$r['id']], $r['collect_day']);
@@ -104,21 +107,22 @@ page_head('גבייה');
 ?>
 <h1>גבייה <span class="mu">(<?= count($fams) ?> תיקים)</span></h1>
 <?php if ($msg) echo '<p class="ok">' . e($msg) . '</p>'; if ($err) echo '<p class="er">' . e($err) . '</p>'; ?>
+<?php if ($dc !== ''): ?><p class="filt">מוצגים רק התיקים: <b><?= e(COLLECTION_CLASSES[$dc]) ?></b><?= count($dm) < 12 ? ' (חודשים: ' . e(implode(', ', array_map(fn($x) => SCHOOL_MONTHS[$x], $dm))) . ')' : '' ?> · <a href="collection.php">הצגת כל התיקים</a></p><?php endif; ?>
 <div class="tiles">
   <div class="tile"><span class="mu">שכר לימוד לשנה</span><b><?= e(money($T['tuition'])) ?></b></div>
   <div class="tile"><span class="mu">חיובים נוספים</span><b><?= e(money($T['charges'])) ?></b></div>
-  <div class="tile g"><span class="mu">שולם</span><b class="ok"><?= e(money($T['paid'])) ?></b></div>
-  <div class="tile w"><span class="mu">בפיגור נכון להיום (<?= (int)$late['n'] ?> תיקים)</span><b><?= e(money($late['sum'])) ?></b></div>
-  <div class="tile p"><span class="mu">חוב נוכחי (עד <?= e(SCHOOL_MONTHS[school_month_now()]) ?> כולל, בניכוי תשלומים מראש)</span><b class="er"><?= e(money($T['balance'])) ?></b></div>
+  <a class="tile g tl" href="collection.php?dc=paid" title="להצגת התיקים ששילמו הכול"><span class="mu">שולם</span><b class="ok"><?= e(money($T['paid'])) ?></b></a>
+  <a class="tile w tl" href="collection.php?f=late&amp;s=late" title="לרשימת התיקים שבפיגור"><span class="mu">בפיגור נכון להיום (<?= (int)$late['n'] ?> תיקים)</span><b><?= e(money($late['sum'])) ?></b></a>
+  <a class="tile p tl" href="collection.php?f=debt&amp;s=bal" title="לרשימת התיקים עם חוב"><span class="mu">חוב נוכחי (עד <?= e(SCHOOL_MONTHS[school_month_now()]) ?> כולל, בניכוי תשלומים מראש)</span><b class="er"><?= e(money($T['balance'])) ?></b></a>
 </div>
-<?php $qs = fn(array $o) => http_build_query(array_merge(['q' => $q, 'f' => $f, 'm' => $mm, 'k' => $kind, 'min' => $min ?: '', 's' => $sort, 'v' => $view], $o)); ?>
+<?php $qs = fn(array $o) => http_build_query(array_merge(['q' => $q, 'f' => $f, 'm' => $mm, 'k' => $kind, 'min' => $min ?: '', 's' => $sort, 'v' => $view, 'dc' => $dc, 'dm' => $dc !== '' ? $dm : []], $o)); ?>
 <p class="subnav"><a class="btn sec" href="dashboard.php">דשבורד</a> <a class="btn sec" href="monthly.php">סיכום חודשי</a> <a class="btn sec" href="charges.php">גביות חד־פעמיות</a> <a class="btn sec" href="gad.php">מורשת גד (דירות)</a> <?php if (in_array($u['role'], ['admin', 'finance'], true)) echo '<a class="btn sec" href="exports.php">ייצוא</a> <a class="btn sec" href="income_import.php">העלאת דוח הכנסות</a>'; ?><?php if (pay_url() !== '') echo ' <a class="btn" href="' . e(pay_url()) . '" target="_blank" rel="noopener">💳 תשלום מאובטח</a>'; ?></p>
 <div class="seg" role="tablist">
   <a href="collection.php?<?= e($qs(['v' => 'table'])) ?>" class="<?= $view === 'table' ? 'on' : '' ?>">☰ טבלה</a>
   <a href="collection.php?<?= e($qs(['v' => 'calls', 's' => $view === 'calls' ? $sort : 'late', 'f' => $f === 'all' ? 'late' : $f])) ?>" class="<?= $view === 'calls' ? 'on' : '' ?>">☎ רשימת התקשרות</a>
 </div>
 <form class="bar auto" method="get">
-  <input type="hidden" name="v" value="<?= e($view) ?>">
+  <input type="hidden" name="v" value="<?= e($view) ?>"><?php if ($dc !== ''): ?><input type="hidden" name="dc" value="<?= e($dc) ?>"><?php foreach ($dm as $x) echo '<input type="hidden" name="dm[]" value="' . $x . '">'; endif; ?>
   <label>חיפוש<input name="q" value="<?= e($q) ?>" placeholder="שם משפחה / תלמידה"></label>
   <label>מצב<select name="f"><option value="all">הכל</option><option value="late"<?= $f === 'late' ? ' selected' : '' ?>>בפיגור היום</option><option value="debt"<?= $f === 'debt' ? ' selected' : '' ?>>עם יתרה</option><option value="clear"<?= $f === 'clear' ? ' selected' : '' ?>>ללא יתרה</option></select></label>
   <label>מיון<select name="s"><?php foreach ($sorts as $k => $v) echo '<option value="' . $k . '"' . ($sort === $k ? ' selected' : '') . '>' . e($v) . '</option>'; ?></select></label>

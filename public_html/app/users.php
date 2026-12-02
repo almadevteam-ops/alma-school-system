@@ -24,6 +24,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!users_sess_ready()) $err = 'צריך להריץ "עדכון מסד נתונים" תחילה.';
     elseif (($im !== 0 && ($im < 5 || $im > 720)) || ($hm !== 0 && ($hm < 1 || $hm > 24))) $err = 'חוסר פעילות: 5–720 דקות. משך מרבי: 1–24 שעות. 0 או ריק = ברירת המחדל.';
     else { db()->prepare('UPDATE users SET sess_idle = ?, sess_max = ? WHERE id = ?')->execute([$im ?: null, $hm ?: null, $uid]); audit('user_session', 'user', (string)$uid, "idle=$im max=$hm"); $msg = 'משך החיבור נשמר. הוא חל מהכניסה הבאה של המשתמשת.'; }
+  } elseif ($act === 'pstations' || $act === 'pmgr') {   // תחנות הדפסה מותרות, והסמכה להוספת משתמשות הדפסה
+    $uid = (int)($_POST['uid'] ?? 0); $tr = db()->prepare('SELECT role FROM users WHERE id = ?'); $tr->execute([$uid]); $trole = $tr->fetchColumn();
+    if (!print_ready() || $trole === false) $err = 'צריך להריץ "עדכון מסד נתונים" תחילה.';
+    elseif ($act === 'pstations') {
+      $valid = array_map(fn($x) => (int)$x['id'], print_stations()); $want = array_values(array_intersect(array_map('intval', (array)($_POST['st'] ?? [])), $valid));
+      db()->prepare('DELETE FROM print_station_users WHERE user_id = ?')->execute([$uid]);
+      foreach ($want as $sid) db()->prepare('INSERT IGNORE INTO print_station_users (user_id, station_id) VALUES (?,?)')->execute([$uid, $sid]);
+      audit('print_user_stations', 'user', (string)$uid, count($want) . ' תחנות'); $msg = $want ? 'התחנות המותרות נשמרו.' : 'לא סומנה תחנה: היא תדפיס בתחנה שלה, ואם אין לה, בתחנת ברירת המחדל.';
+    } elseif ($trole === 'secretary') {
+      $ids = array_diff(print_user_mgr_ids(), [$uid]); if (isset($_POST['on'])) $ids[] = $uid;
+      setting_set('print_user_mgrs', implode(',', array_unique($ids)), (string)$me['username']); audit('print_user_mgr', 'user', (string)$uid, isset($_POST['on']) ? 'הוסמכה להוסיף משתמשות הדפסה' : 'בוטלה ההסמכה'); $msg = isset($_POST['on']) ? 'המזכירה יכולה עכשיו להוסיף ולנהל משתמשות הדפסה (בלבד).' : 'ההסמכה בוטלה.';
+    }
   } elseif ($act === 'toggle' || $act === 'reset' || $act === 'role' || $act === 'reset2fa' || $act === 'mfa') {
     $uid = (int)($_POST['uid'] ?? 0);
     if ($uid === $me['id'] && $act !== 'reset') { $err = 'אי אפשר לשנות את המשתמשת שלך.'; }
@@ -93,6 +105,12 @@ page_head('משתמשים');
         <button class="sec">עדכון אימות</button></form>
       <?php if ($x['totp_enabled']): ?><form method="post" class="mrow"><?= $hid('reset2fa') ?><span class="mu hint">מאפס את האימות; בכניסה הבאה תוגדר שיטה מחדש.</span><button class="sec">איפוס אימות</button></form><?php endif; ?>
       <?php endif; ?>
+      <?php if (in_array($x['role'], ['admin', 'secretary', 'teacher', 'printer'], true) && $x['role'] !== 'admin' && print_ready()): $myst = []; try { $ql = db()->prepare('SELECT station_id FROM print_station_users WHERE user_id = ?'); $ql->execute([$uid]); $myst = array_map('intval', $ql->fetchAll(PDO::FETCH_COLUMN)); } catch (Throwable $t) { } ?>
+      <form method="post" class="mrow"><?= $hid('pstations') ?><span>תחנות הדפסה שהיא רואה:</span>
+        <?php foreach (print_stations() as $st): ?><label class="chk"><input type="checkbox" name="st[]" value="<?= (int)$st['id'] ?>"<?= in_array((int)$st['id'], $myst, true) || (int)$st['owner_id'] === $uid ? ' checked' : '' ?><?= (int)$st['owner_id'] === $uid ? ' disabled' : '' ?>> <?= e($st['name']) ?></label><?php endforeach; ?>
+        <button class="sec">שמירת תחנות</button><span class="mu hint">בלי סימון: התחנה שלה (אם הוגדרה), ואחרת תחנת ברירת המחדל. תחנה שמשויכת אליה מסומנת תמיד.</span></form>
+      <?php if ($x['role'] === 'secretary'): ?><form method="post" class="mrow"><?= $hid('pmgr') ?><label class="chk"><input type="checkbox" name="on" value="1"<?= in_array($uid, print_user_mgr_ids(), true) ? ' checked' : '' ?>> רשאית להוסיף ולנהל משתמשות הדפסה (מדפסות בלבד)</label><button class="sec">שמירה</button></form><?php endif; ?>
+      <?php endif; ?>
       <?php if (users_sess_ready()): ?><form method="post" class="mrow"><?= $hid('sess') ?>
         <label>ניתוק אחרי חוסר פעילות (דקות)<input type="number" name="idle" min="0" max="720" inputmode="numeric" dir="ltr" placeholder="<?= (int)(cfg('idle', 1800) / 60) ?>" value="<?= $x['sess_idle'] ? (int)$x['sess_idle'] : '' ?>"></label>
         <label>משך מרבי ברצף (שעות)<input type="number" name="maxh" min="0" max="24" inputmode="numeric" dir="ltr" placeholder="<?= (int)(cfg('maxage', 28800) / 3600) ?>" value="<?= $x['sess_max'] ? (int)$x['sess_max'] : '' ?>"></label>
@@ -118,6 +136,6 @@ page_head('משתמשים');
   <p><button>הוספת משתמשת</button></p>
 </form>
 <?php sec_close(); ?>
-<?php $roleDesc = ['admin' => 'הכול: משתמשים, ייבוא, יומן פעולות, גיבויים, בדיקת מערכת ומחיקות.', 'secretary' => 'עריכת תלמידות, מסמכים ומספרי זהות, וניהול הגבייה. בלי ניהול משתמשים והגדרות מערכת.', 'finance' => 'עבודה בגבייה. בתלמידות רק צפייה, בלי עריכה, מסמכים או מספרי זהות.', 'counselor' => 'רואה את רשימת התלמידות ואת כרטיס התלמידה בצפייה בלבד: בלי עריכה, מסמכים ותעודות זהות, ובלי גבייה ושאר המערכת.', 'teacher' => 'רואה רק את מסך ההדפסה: מעלה PDF להדפסה במדפסת של בית הספר (עד מכסת עמודים חודשית), בלי גישה לתלמידות או לשאר המערכת.', 'registrar' => 'רואה רק את מאגר האחים, בצפייה בלבד (עם ייצוא לאקסל): בלי עריכה, מחיקה, ובלי שאר המערכת.']; ?>
+<?php $roleDesc = ['admin' => 'הכול: משתמשים, ייבוא, יומן פעולות, גיבויים, בדיקת מערכת ומחיקות.', 'secretary' => 'עריכת תלמידות, מסמכים ומספרי זהות, וניהול הגבייה. בלי ניהול משתמשים והגדרות מערכת.', 'finance' => 'עבודה בגבייה. בתלמידות רק צפייה, בלי עריכה, מסמכים או מספרי זהות.', 'counselor' => 'רואה את רשימת התלמידות ואת כרטיס התלמידה בצפייה בלבד: בלי עריכה, מסמכים ותעודות זהות, ובלי גבייה ושאר המערכת.', 'teacher' => 'רואה רק את מסך ההדפסה: מעלה PDF להדפסה במדפסת של בית הספר (עד מכסת עמודים חודשית), בלי גישה לתלמידות או לשאר המערכת.', 'printer' => 'רואה רק את מסך ההדפסה, בתחנות שהוגדרו לה, בתוך מכסת עמודים. מזכירה מוסמכת (שהמנהלת סימנה) יכולה להוסיף ולנהל אותה.', 'registrar' => 'רואה רק את מאגר האחים, בצפייה בלבד (עם ייצוא לאקסל): בלי עריכה, מחיקה, ובלי שאר המערכת.']; ?>
 <div class="card"><h2>מה כל תפקיד יכול</h2><ul class="legend"><?php foreach (ROLES as $k => $v) echo '<li><span class="role r-' . e($k) . '">' . e($short($v)) . '</span> ' . e($roleDesc[$k] ?? '') . '</li>'; ?></ul></div>
 <?php page_foot();

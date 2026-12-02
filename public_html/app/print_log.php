@@ -9,7 +9,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 print_housekeeping();
 $ym = print_month_arg((string)($_GET['m'] ?? '')); $who = (int)($_GET['u'] ?? 0);
-$users = db()->query("SELECT id, display_name, role FROM users WHERE active = 1 AND role IN ('teacher','secretary','admin') ORDER BY FIELD(role,'teacher','secretary','admin'), display_name")->fetchAll();
+$users = db()->query("SELECT id, display_name, role FROM users WHERE active = 1 AND role IN ('teacher','printer','secretary','admin') ORDER BY FIELD(role,'teacher','printer','secretary','admin'), display_name")->fetchAll();
 $from = $ym . '-01 00:00:00'; $to = date('Y-m-d H:i:s', strtotime($from . ' +1 month'));
 $sql = 'SELECT j.*, w.display_name who, b.display_name by_name, st.name station FROM print_jobs j LEFT JOIN users w ON w.id = j.user_id LEFT JOIN users b ON b.id = j.by_user_id LEFT JOIN print_stations st ON st.id = j.station_id WHERE j.created_at >= ? AND j.created_at < ?';
 $par = [$from, $to]; if ($who) { $sql .= ' AND j.user_id = ?'; $par[] = $who; }

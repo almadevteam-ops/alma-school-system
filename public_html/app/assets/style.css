@@ -466,3 +466,23 @@ label.rad input{width:auto}
 .mchips{margin:0 0 12px}
 
 .codein{font-size:22px;text-align:center;letter-spacing:4px}.seccodes{font-size:20px;letter-spacing:2px;direction:ltr;text-align:right;line-height:2}.secgrp{font-size:22px;direction:ltr;text-align:right;letter-spacing:2px}
+
+/* כותרת טבלה דביקה: בגלילה למטה הכותרת נשארת צמודה לראש המסך (במסך רחב; בנייד הטבלה גוללת הצידה כרגיל) */
+@media (min-width:900px){.sc.stk{overflow:visible}.sc.stk th{position:sticky;top:var(--hh,52px);z-index:5;box-shadow:0 1px 0 #e3dce0}}
+
+.backbar{max-width:1200px;margin:10px auto 0;padding:0 16px}.backbtn{background:#fff;border:1px solid var(--ln);color:var(--ac);border-radius:999px;padding:6px 14px;font:inherit;font-size:14px;cursor:pointer}.backbtn:hover{background:var(--tint)}@media print{.backbar{display:none}}
+.backbtn[hidden]{display:none}
+
+/* כרטיס סיכום לחיץ: מוביל לרשימה המפורטת */
+a.tile.tl{display:block;text-decoration:none;color:inherit;transition:transform .12s,box-shadow .12s;position:relative}a.tile.tl:hover{transform:translateY(-2px);box-shadow:0 6px 16px rgba(60,25,55,.14)}a.tile.tl::after{content:'‹';position:absolute;left:14px;top:12px;opacity:.45;font-size:20px}a.tile.tl:focus-visible{outline:3px solid var(--gr);outline-offset:2px}
+.filt{background:var(--tint);border:1px solid #d4e3b0;border-radius:12px;padding:8px 14px}
+
+/* מרכז דוחות */
+.rptq{display:flex;gap:8px;margin:6px 0 12px}.rptq input{flex:1;font-size:17px;padding:12px 14px;border:2px solid var(--gr);border-radius:12px;min-width:0}.rptq button{border-radius:12px;padding:0 22px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}.chip{background:#fff;border:1px solid var(--ln);border-radius:999px;padding:5px 12px;font-size:14px;text-decoration:none;color:var(--ac)}.chip:hover{background:var(--tint)}
+.rcard{display:flex;flex-direction:column;gap:6px;text-decoration:none;color:inherit}.rcard:hover{box-shadow:0 6px 16px rgba(60,25,55,.14)}.rcard b{color:var(--ac)}
+.rptf label{display:flex;flex-direction:column;gap:3px;font-size:13px}.rptf .chk{flex-direction:row;align-items:center;gap:5px}.mfs{border:1px solid var(--ln);border-radius:10px;padding:6px 10px;flex-basis:100%}.mfs legend{font-size:13px;color:var(--mu)}
+.sr{position:absolute;left:-9999px}td.n{text-align:left;direction:ltr}
+@media print{.np,.top,.backbar,.ver{display:none!important}}
+
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;margin-bottom:14px}

@@ -30,6 +30,7 @@ foreach ($data as $fid => $d) {
 }
 $T = $z(); foreach ($pick as $m) foreach ($T as $k => $_) $T[$k] += $S[$m][$k];
 $pct = fn(float $a, float $b): int => $b > 0.004 ? (int)round($a / $b * 100) : 0;
+$cl = fn(string $dc) => 'collection.php?' . http_build_query(['dc' => $dc, 'dm' => $pick]);
 $q = fn(array $ms) => 'dashboard.php?' . http_build_query(['m' => $ms]);
 $presets = ['כל השנה' => range(1, 12), 'עד היום' => range(1, $cur), 'רבעון 1 (ספט׳–נוב׳)' => [1, 2, 3], 'רבעון 2 (דצמ׳–פבר׳)' => [4, 5, 6], 'רבעון 3 (מרץ–מאי)' => [7, 8, 9], 'רבעון 4 (יוני–אוג׳)' => [10, 11, 12], 'מחצית א׳ (ספט׳–ינו׳)' => [1, 2, 3, 4, 5], 'מחצית ב׳ (פבר׳–אוג׳)' => [6, 7, 8, 9, 10, 11, 12]];
 $gl = !$sel || count($sel) === 12 ? 'כל השנה' : implode(', ', array_map(fn($m) => SCHOOL_MONTHS[$m], $pick));
@@ -48,15 +49,15 @@ page_head('דשבורד גבייה');
 <div class="tiles">
   <div class="tile"><span class="mu">צפוי</span><b><?= e(money($T['ex'])) ?></b></div>
   <div class="tile g"><span class="mu">נגבה (כולל מראש) · <?= $pct($T['co'], $T['ex']) ?>%</span><b class="ok"><?= e(money($T['co'])) ?></b></div>
-  <div class="tile p"><span class="mu">חסר – הגיע זמנו ולא שולם</span><b class="er"><?= e(money($T['miss'])) ?></b></div>
+  <a class="tile p tl" href="collection.php?f=late&amp;s=late" title="לרשימת התיקים שבפיגור"><span class="mu">חסר – הגיע זמנו ולא שולם</span><b class="er"><?= e(money($T['miss'])) ?></b></a>
   <div class="tile w"><span class="mu">בטיפול / החזר</span><b><?= e(money($T['wip'])) ?> / <?= e(money($T['ref'])) ?></b></div>
   <div class="tile"><span class="mu">עתידי – עוד לא הגיע זמנו</span><b class="mu"><?= e(money($T['fut'])) ?></b></div>
 </div>
 <div class="tiles">
-  <div class="tile g"><span class="mu">תיקים ששילמו הכול</span><b><?= $fam['paid'] ?></b></div>
-  <div class="tile w"><span class="mu">שילמו חלקית</span><b><?= $fam['part'] ?></b></div>
-  <div class="tile"><span class="mu">לא שילמו כלל</span><b class="<?= $fam['none'] ? 'er' : '' ?>"><?= $fam['none'] ?></b></div>
-  <div class="tile"><span class="mu">עוד לא הגיע זמנם</span><b class="mu"><?= $fam['fut'] ?></b></div>
+  <a class="tile g tl" href="<?= e($cl('paid')) ?>" title="לרשימת התיקים"><span class="mu">תיקים ששילמו הכול</span><b><?= $fam['paid'] ?></b></a>
+  <a class="tile w tl" href="<?= e($cl('part')) ?>" title="לרשימת התיקים"><span class="mu">שילמו חלקית</span><b><?= $fam['part'] ?></b></a>
+  <a class="tile tl" href="<?= e($cl('none')) ?>" title="לרשימת התיקים"><span class="mu">לא שילמו כלל</span><b class="<?= $fam['none'] ? 'er' : '' ?>"><?= $fam['none'] ?></b></a>
+  <a class="tile tl" href="<?= e($cl('fut')) ?>" title="לרשימת התיקים"><span class="mu">עוד לא הגיע זמנם</span><b class="mu"><?= $fam['fut'] ?></b></a>
 </div>
 <?php sec_open('bym', 'לפי חודש', 'החודשים שנבחרו מסומנים', '▦', ['bym']); ?>
 <div class="sc"><table class="dtab"><tr><th>חודש</th><th>צפוי</th><th>נגבה</th><th>חסר</th><th>בטיפול</th><th>החזר</th><th>עתידי</th><th>%</th><th class="wbar"></th></tr>

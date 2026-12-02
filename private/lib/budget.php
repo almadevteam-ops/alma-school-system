@@ -307,6 +307,7 @@ function budget_commit(array $items, array $pick, string $by): array {
   } catch (Throwable $t) { $pdo->rollBack(); throw $t; }
   $mb = ''; $mc = ''; foreach ($items as $x) { $dd = (string)($x['d'] ?? ''); if (!empty($x['grp']) || ($x['src'] ?? '') === 'card') { if ($dd > $mc) $mc = $dd; } elseif ($dd > $mb) $mb = $dd; }
   budget_note_import('bank', $mb); budget_note_import('card', $mc);
+  try { budget_nodoc_sweep(); } catch (Throwable $t) { error_log('[alma] nodoc sweep: ' . $t->getMessage()); }
   return [$added, $un, $upd, $rep];
 }
 /** למידה משיוך ידני: כלל חדש לפי שם הספק, והחלתו על תנועות נוספות שעדיין לא משויכות. מחזיר כמה תנועות נוספות שויכו (-1 אם הכלל כבר קיים). */
@@ -329,8 +330,8 @@ function budget_where(array $f): array {
   if (($f['unit'] ?? '') !== '') { $w[] = 'unit = ?'; $a[] = $f['unit']; }
   if (($f['type'] ?? '') === 'in') $w[] = 'is_income = 1'; elseif (($f['type'] ?? '') === 'out') $w[] = 'is_income = 0';
   switch ($f['doc'] ?? '') {
-    case 'ni': $w[] = 'has_invoice = 0'; break; case 'nr': $w[] = 'has_receipt = 0'; break;
-    case 'nb': $w[] = 'has_invoice = 0 AND has_receipt = 0'; break; case 'ok': $w[] = 'has_invoice = 1 AND has_receipt = 1'; break;
+    case 'ni': $w[] = 'has_invoice = 0 AND doc_na = 0'; break; case 'nr': $w[] = 'has_receipt = 0 AND doc_na = 0'; break;
+    case 'nb': $w[] = 'has_invoice = 0 AND has_receipt = 0 AND doc_na = 0'; break; case 'ok': $w[] = 'has_invoice = 1 AND has_receipt = 1'; break;
   }
   if (($f['month'] ?? '') !== '' && preg_match('/^\d{4}-\d{2}$/', (string)$f['month'])) { $w[] = "DATE_FORMAT(tx_date,'%Y-%m') = ?"; $a[] = $f['month']; }
   $q = trim((string)($f['q'] ?? ''));
@@ -374,4 +375,45 @@ function budget_year_select(array $f): string {
   $o = '<option value="all"' . ($f['y'] === null ? ' selected' : '') . '>כל התקופה</option>';
   foreach ($f['years'] as $y) $o .= '<option value="' . $y . '"' . ($f['y'] === $y ? ' selected' : '') . '>שנת ' . e(budget_year_label($y)) . ' (' . $y . '–' . ($y + 1) . ')</option>';
   return '<label>שנה<select name="y">' . $o . '</select></label>';
+}
+
+// ---- תנועות שלא דורשות חשבונית ----
+/** מילות מפתח (בשם או בתיאור התנועה) של חיובים שאין להם חשבונית מטבעם. נלמדות עוד מילים לפי סימונים ידניים (budget_nodoc_rules). */
+const BUDGET_NODOC_BUILTIN = [
+  'החזר מסב' => 'החזר מסב', 'החזרת מסב' => 'החזר מסב', 'מסב החזר' => 'החזר מסב', 'החזר גביה' => 'החזר גבייה', 'החזר גבייה' => 'החזר גבייה', 'החזר הוראת קבע' => 'החזר גבייה', 'החזרת הוראת קבע' => 'החזר גבייה', 'זיכוי לחשבון' => 'זיכוי',
+  'עמלת' => 'עמלת בנק', 'עמלות' => 'עמלת בנק', 'עמלה' => 'עמלת בנק', 'דמי ניהול חשבון' => 'עמלת בנק', 'דמי כרטיס' => 'עמלת בנק', 'דמי טיפול' => 'עמלת בנק',
+  'ריבית' => 'ריבית', 'משיכת מזומן' => 'משיכת מזומן', 'משיכה מכספומט' => 'משיכת מזומן', 'העברה בין חשבונות' => 'העברה פנימית', 'העברה עצמית' => 'העברה פנימית',
+  'שיק חוזר' => 'שיק חוזר', 'החזרת שיק' => 'שיק חוזר', 'מס הכנסה' => 'מס / ביטוח לאומי', 'ביטוח לאומי' => 'מס / ביטוח לאומי', 'ניכוי במקור' => 'מס / ביטוח לאומי', 'מקדמות מס' => 'מס / ביטוח לאומי',
+];
+/** קטגוריות שמטבען לא דורשות חשבונית. */
+const BUDGET_NODOC_CATS = ['עמלות בנקים' => 'עמלת בנק', 'החזר שכר לימוד' => 'החזר גבייה'];
+function budget_nodoc_ready(): bool { static $ok = null; if ($ok === null) { try { $ok = (bool)db()->query("SHOW TABLES LIKE 'budget_nodoc_rules'")->fetch() && (bool)db()->query("SHOW COLUMNS FROM budget_tx LIKE 'doc_auto'")->fetch(); } catch (Throwable $t) { $ok = false; } } return $ok; }
+function budget_nodoc_norm(string $s): string { return preg_replace('/\s+/u', ' ', trim(str_replace(['"', "'", '״', '׳', '’', '־', '-', '.'], ' ', mb_strtolower($s)))); }
+/** כללים: מילת מפתח (מנורמלת) => סיבה. כולל מה שנלמד. */
+function budget_nodoc_rules(bool $fresh = false): array {
+  static $r = null; if ($r !== null && !$fresh) return $r;
+  $r = []; foreach (BUDGET_NODOC_BUILTIN as $k => $why) $r[budget_nodoc_norm($k)] = $why;
+  if (budget_nodoc_ready()) foreach (db()->query('SELECT kw FROM budget_nodoc_rules')->fetchAll(PDO::FETCH_COLUMN) as $k) { $n = budget_nodoc_norm((string)$k); if ($n !== '') $r[$n] = 'נלמד מסימון קודם'; }
+  return $r;
+}
+/** הסיבה שהתנועה לא דורשת חשבונית, או null אם דורשת. */
+function budget_nodoc_why(string $name, string $descr, string $cat = '', bool $fresh = false): ?string {
+  if (isset(BUDGET_NODOC_CATS[$cat])) return BUDGET_NODOC_CATS[$cat];
+  $t = ' ' . budget_nodoc_norm($name . ' ' . $descr) . ' ';
+  foreach (budget_nodoc_rules($fresh) as $k => $why) if ($k !== '' && mb_strpos($t, $k) !== false) return $why;
+  return null;
+}
+/** מסמנת אוטומטית הוצאות קיימות שאין להן מסמך ותואמות כלל. לא נוגעת במה שהמשתמשת נעלה או כבר טיפלה בו. מחזירה כמה סומנו. */
+function budget_nodoc_sweep(): int {
+  if (!budget_nodoc_ready()) return 0;
+  $pdo = db(); $n = 0; $up = $pdo->prepare('UPDATE budget_tx SET doc_na = 1, doc_auto = 1, updated_at = ? WHERE id = ? AND doc_na = 0 AND doc_lock = 0');
+  $rows = $pdo->query("SELECT t.id, t.name, t.descr, t.category FROM budget_tx t WHERE t.is_income = 0 AND t.doc_na = 0 AND t.doc_lock = 0 AND t.has_invoice = 0 AND t.has_receipt = 0 AND t.payable_id IS NULL AND NOT EXISTS (SELECT 1 FROM budget_docs d WHERE d.tx_id = t.id)")->fetchAll();
+  foreach ($rows as $r) if (budget_nodoc_why((string)$r['name'], (string)$r['descr'], (string)$r['category']) !== null) { $up->execute([now(), (int)$r['id']]); $n += $up->rowCount(); }
+  return $n;
+}
+/** למידה: שם תנועה שסומן ידנית כ"לא נדרש מסמך" הופך לכלל. מחזיר true אם נוסף כלל חדש. */
+function budget_nodoc_learn(string $name): bool {
+  $k = mb_substr(budget_nodoc_norm($name), 0, 120);
+  if (!budget_nodoc_ready() || mb_strlen($k) < 4 || isset(budget_nodoc_rules(true)[$k])) return false;
+  db()->prepare('INSERT IGNORE INTO budget_nodoc_rules (kw, created_at) VALUES (?,?)')->execute([$k, now()]); budget_nodoc_rules(true); return true;
 }
