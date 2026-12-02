@@ -13,11 +13,22 @@ function mfa_code_hash(string $code): string { return hash_hmac('sha256', $code,
 $GLOBALS['MAIL_ERR'] = '';
 function mail_last_error(): string { return (string)$GLOBALS['MAIL_ERR']; }
 /** בניית הודעת MIME מלאה (כולל קבצים מצורפים: [['name'=>, 'type'=>, 'data'=>]]). */
+/** גרסת HTML של ההודעה: כל המיילים מיושרים לימין (עברית). בקישורים מתוסף קישור לחיץ. */
+function mail_html(string $body): string {
+  $t = htmlspecialchars($body, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+  $t = preg_replace('~(https?://[^\s<]+)~u', '<a href="$1">$1</a>', $t);
+  $t = nl2br(str_replace("\r\n", "\n", $t), false);
+  return '<!doctype html><html dir="rtl" lang="he"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body dir="rtl" style="margin:0;padding:12px;direction:rtl;text-align:right;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.6;color:#222">'
+    . '<div dir="rtl" style="direction:rtl;text-align:right">' . $t . '</div></body></html>';
+}
 function mail_build(string $from, string $to, string $subject, string $body, array $attach = [], string $name = 'עלמא', string $reply = ''): string {
   $h = "From: =?UTF-8?B?" . base64_encode($name) . "?= <$from>\r\n" . ($reply !== '' ? "Reply-To: <$reply>\r\n" : '') . "To: <$to>\r\nSubject: =?UTF-8?B?" . base64_encode($subject) . "?=\r\nDate: " . date('r') . "\r\nMessage-ID: <" . bin2hex(random_bytes(10)) . '@' . (string)cfg('host', 'localhost') . ">\r\nMIME-Version: 1.0\r\n";
-  if (!$attach) return $h . "Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($body));
+  $alt = 'alma_a' . bin2hex(random_bytes(6));
+  $altPart = "Content-Type: multipart/alternative; boundary=\"$alt\"\r\n\r\n--$alt\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($body))
+    . "--$alt\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode(mail_html($body))) . "--$alt--\r\n";
+  if (!$attach) return $h . $altPart;
   $b = 'alma_' . bin2hex(random_bytes(8));
-  $m = $h . "Content-Type: multipart/mixed; boundary=\"$b\"\r\n\r\n--$b\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($body));
+  $m = $h . "Content-Type: multipart/mixed; boundary=\"$b\"\r\n\r\n--$b\r\n" . $altPart;
   foreach ($attach as $a) { $n = '=?UTF-8?B?' . base64_encode((string)$a['name']) . '?='; $m .= "--$b\r\nContent-Type: " . ($a['type'] ?? 'application/octet-stream') . "; name=\"$n\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"$n\"\r\n\r\n" . chunk_split(base64_encode((string)$a['data'])); }
   return $m . "--$b--\r\n";
 }
@@ -80,11 +91,7 @@ function send_mail(string $to, string $subject, string $body, array $attach = []
   $pf = mail_profile($profile);
   if ($pf['host'] !== '') return smtp_send($to, $subject, $body, $attach, $pf);
   $from = (string)$pf['from'];
-  if ($attach) { $full = mail_build($from, $to, $subject, $body, $attach, (string)$pf['name'], (string)$pf['reply']); [$hd, $bd] = explode("\r\n\r\n", $full, 2); $hd = preg_replace('/^(To|Subject): .*\r\n/m', '', $hd . "\r\n"); $ok = @mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', $bd, rtrim($hd), '-f' . $from); if (!$ok) $GLOBALS['MAIL_ERR'] = 'שרת הדואר של האחסון סירב.'; return $ok; }
-  $h = "From: =?UTF-8?B?" . base64_encode((string)$pf['name']) . "?= <$from>\r\n" . ($pf['reply'] !== '' ? "Reply-To: <{$pf['reply']}>\r\n" : '') . "MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\nX-Auto-Response-Suppress: All";
-  $ok = @mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', $body, $h, '-f' . $from);
-  if (!$ok) $GLOBALS['MAIL_ERR'] = 'שרת הדואר של האחסון סירב.';
-  return $ok;
+  $full = mail_build($from, $to, $subject, $body, $attach, (string)$pf['name'], (string)$pf['reply']); [$hd, $bd] = explode("\r\n\r\n", $full, 2); $hd = preg_replace('/^(To|Subject): .*\r\n/m', '', $hd . "\r\n"); $ok = @mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', $bd, rtrim($hd), '-f' . $from); if (!$ok) $GLOBALS['MAIL_ERR'] = 'שרת הדואר של האחסון סירב.'; return $ok;
 }
 /** שולחת קוד חדש. מחזירה [ok, הודעה]. */
 function mfa_send_code(array $row, bool $force = false): array {
