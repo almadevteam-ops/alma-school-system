@@ -72,11 +72,13 @@ page_head('חשבוניות ממייל');
 <form method="get" class="bar"><label>חיפוש תנועה להצגה ברשימות (שם, פירוט או סכום)<input name="q" value="<?= e($sq) ?>"></label><button class="sec">חיפוש</button><?php if ($sq !== ''): ?> <a href="budget_mail.php">ניקוי</a><?php endif; ?></form>
 <?php if (!$docs): ?><p class="card mu">אין מסמכים שממתינים לשיוך.</p><?php endif; foreach ($docs as $d) $card($d); ?>
 <h2 id="accts">תיבות מחוברות</h2>
-<?php if ($accts): ?><table class="prt"><tr><th>תיבה</th><th>תיקייה</th><th>שאיבה אחרונה</th><th>מצב</th><th></th></tr>
-<?php foreach ($accts as $a): ?><tr><td data-l="תיבה"><?= e($a['label']) ?><br><span class="mu"><?= e($a['email']) ?></span></td><td data-l="תיקייה"><?= e($a['folder']) ?></td><td data-l="אחרונה"><?= $a['last_run'] ? e(date('d/m H:i', strtotime((string)$a['last_run']))) : '—' ?></td>
-  <td data-l="מצב"><?= $a['last_err'] !== '' ? '<span class="er">' . e($a['last_err']) . '</span>' : ($a['active'] ? '<span class="ok">פעילה</span>' : '<span class="mu">מושבתת</span>') ?></td>
-  <td><form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$a['id'] ?>"><button name="act" value="pull">משיכה עכשיו</button> <button name="act" value="rescan" class="sec" data-confirm="לסרוק מחדש מהתאריך שהוגדר?">סריקה מחדש</button> <button name="act" value="toggle" class="sec"><?= $a['active'] ? 'השבתה' : 'הפעלה' ?></button> <button name="act" value="del" class="dg" data-confirm="להסיר את התיבה? הסיסמה תימחק מהמערכת.">הסרה</button></form></td></tr>
-<?php endforeach; ?></table><?php endif; ?>
+<?php if ($accts): ?>
+<?php foreach ($accts as $a): ?>
+  <div class="card mdoc"><div class="mh"><b><?= e($a['label']) ?></b> <span class="mu"><?= e($a['email']) ?></span></div>
+    <div class="mu">תיקייה: <?= e($a['folder']) ?> · שאיבה אחרונה: <?= $a['last_run'] ? e(date('d/m H:i', strtotime((string)$a['last_run']))) : '—' ?></div>
+    <div><?= $a['last_err'] !== '' ? '<span class="er">' . e($a['last_err']) . '</span>' : ($a['active'] ? '<span class="ok">פעילה</span>' : '<span class="mu">מושבתת</span>') ?></div>
+    <form method="post" class="mf"><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$a['id'] ?>"><div class="mdb"><button name="act" value="pull">משיכה עכשיו</button><button name="act" value="rescan" class="sec" data-confirm="לסרוק מחדש מהתאריך שהוגדר?">סריקה מחדש</button><button name="act" value="toggle" class="sec"><?= $a['active'] ? 'השבתה' : 'הפעלה' ?></button><button name="act" value="del" class="dg" data-confirm="להסיר את התיבה? הסיסמה תימחק מהמערכת.">הסרה</button></div></form></div>
+<?php endforeach; endif; ?>
 <form method="post" action="budget_mail.php#rules" id="rules" class="card notef"><?= csrf_field() ?><input type="hidden" name="act" value="rules"><h3>כללי סינון ושמות</h3>
   <p class="mu">שמות מופרדים בפסיק. שם של כמה מילים נמצא גם בסדר הפוך וגם עם אות שימוש (לשבילי יחד).</p>
   <label>שאיבה מתאריך<input name="since" type="date" value="<?= e($rl['since']) ?>"></label>
