@@ -510,3 +510,6 @@ a.tile.stt .stn{font-size:1.25rem}
 .asst-f{display:flex;gap:6px;padding:8px;border-top:1px solid var(--ln,#ddd)}
 .asst-f input{flex:1;min-width:0}
 @media print{.asst{display:none}}
+.mdoc{display:flex;flex-direction:column;gap:6px}.mdoc .mh{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline}
+.mdoc .mf{display:flex;flex-direction:column;gap:8px;margin:4px 0 0}.mdoc select,.mdoc input{width:100%;max-width:100%}
+.mdoc .mdb{display:flex;flex-wrap:wrap;gap:8px}.mdoc .mdb button,.mdoc .mdb .btn{flex:1 1 140px;min-height:44px}
