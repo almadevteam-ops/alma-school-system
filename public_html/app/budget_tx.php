@@ -2,12 +2,12 @@
 require __DIR__ . '/../../private/lib/bootstrap.php';
 $me = require_role(['admin']);
 $by = (string)($me['name'] ?: $me['username']);
-$f = budget_filters(); $cats = budget_cats(); $units = budget_units();
+budget_nodoc_sweep_soon(); $f = budget_filters(); $cats = budget_cats(); $units = budget_units();
 // כל חודש בעמוד נפרד: ברירת המחדל היא החודש האחרון עם תנועות. month=all מציג את כל החודשים, וחיפוש טקסט חופשי מחפש בכולם.
 $mAvail = budget_months($f);
 if ($mAvail && (($f['month'] !== '' && !isset($mAvail[$f['month']]) && ($_GET['month'] ?? '') !== 'all') || (!isset($_GET['month']) && $f['q'] === '' && empty($_GET['csv']) && empty($_GET['xpdf']) && empty($_GET['pdf'])))) $f['month'] = (string)array_key_first($mAvail);
 $monthAll = ($_GET['month'] ?? '') === 'all';
-$keep = array_filter(['y' => $f['yr'], 'q' => $f['q'], 'cat' => $f['cat'], 'unit' => $f['unit'], 'type' => $f['type'], 'doc' => $f['doc'], 'month' => $monthAll ? 'all' : $f['month'], 's' => (string)($_GET['s'] ?? ''), 'dir' => (string)($_GET['dir'] ?? ''), 'p' => (string)($_GET['p'] ?? '')], fn($v) => $v !== '' && $v !== '1');
+$keep = array_filter(['y' => $f['yr'], 'q' => $f['q'], 'cat' => $f['cat'], 'unit' => $f['unit'], 'type' => $f['type'], 'doc' => $f['doc'], 'amin' => $f['amin'], 'amax' => $f['amax'], 'dfrom' => $f['dfrom'], 'dto' => $f['dto'], 'month' => $monthAll ? 'all' : $f['month'], 's' => (string)($_GET['s'] ?? ''), 'dir' => (string)($_GET['dir'] ?? ''), 'p' => (string)($_GET['p'] ?? '')], fn($v) => $v !== '' && $v !== '1');
 $self = 'budget_tx.php' . ($keep ? '?' . http_build_query($keep) : '');
 [$wh, $wa] = budget_where($f);
 $SORT = ['d' => 'tx_date', 'n' => 'name', 'a' => 'amount', 'c' => 'category', 'u' => 'unit']; $sk = (string)($_GET['s'] ?? 'd'); if (!isset($SORT[$sk])) $sk = 'd'; $sd = ($_GET['dir'] ?? 'desc') === 'asc' ? 'asc' : 'desc';
@@ -222,11 +222,15 @@ page_head('תקציב – תנועות');
   </form>
   <p class="mu">אם לא נבחרה קטגוריה, המערכת משייכת לפי מילות מפתח בשם ובתיאור (אפשר לערוך את הכללים בדף "קטגוריות").</p>
 </details>
+<p class="subnav np"><?php foreach (['' => 'הכול', 'out' => 'הוצאות', 'in' => 'הכנסות'] as $tk => $tl) echo '<a class="btn' . ($f['type'] === $tk ? '' : ' sec') . '" href="' . e('budget_tx.php?' . http_build_query(array_filter(array_merge($keep, ['type' => $tk, 'p' => ''])))) . '">' . e($tl) . '</a> '; ?></p>
 <form method="get" class="bar auto card"><?= budget_year_select($f) ?>
-  <label>חיפוש<input type="search" name="q" value="<?= e($f['q']) ?>" placeholder="שם, תיאור, סכום…"></label>
+  <label>חיפוש חופשי<input type="search" name="q" value="<?= e($f['q']) ?>" placeholder="שם, תיאור, אסמכתה, סכום, תאריך…" size="28"></label>
   <label>קטגוריה<select name="cat"><option value="">הכול</option><option value="__un"<?= $f['cat'] === '__un' ? ' selected' : '' ?>>לא משויך</option><?= $opt($cats, $f['cat']) ?></select></label>
   <label>יחידה<select name="unit"><?= $opt($units, $f['unit'], 'הכול') ?></select></label>
   <label>סוג<select name="type"><option value="">הכול</option><option value="out"<?= $f['type'] === 'out' ? ' selected' : '' ?>>הוצאות</option><option value="in"<?= $f['type'] === 'in' ? ' selected' : '' ?>>הכנסות</option></select></label>
+  <label>סכום מ-<input name="amin" inputmode="decimal" size="7" value="<?= e($f['amin']) ?>"></label><label>עד<input name="amax" inputmode="decimal" size="7" value="<?= e($f['amax']) ?>"></label>
+  <label>מתאריך<input type="date" name="dfrom" value="<?= e($f['dfrom']) ?>"></label><label>עד תאריך<input type="date" name="dto" value="<?= e($f['dto']) ?>"></label>
+  <button>חיפוש</button> <?php if (array_filter([$f['q'], $f['cat'], $f['unit'], $f['type'], $f['doc'], $f['amin'], $f['amax'], $f['dfrom'], $f['dto']])): ?><a class="btn sec" href="budget_tx.php?y=<?= e($f['yr']) ?>">ניקוי סינון</a><?php endif; ?>
   <label>מסמכים<select name="doc"><?php foreach ([''=>'הכול','ni'=>'חסרה חשבונית','nr'=>'חסרה קבלה','nb'=>'חסרים שניהם','ok'=>'יש חשבונית וקבלה'] as $k => $l) echo '<option value="' . $k . '"' . ($f['doc'] === $k ? ' selected' : '') . '>' . e($l) . '</option>'; ?></select></label>
   <input type="hidden" name="month" value="<?= e($f['month'] === '' ? 'all' : $f['month']) ?>">
 </form>
@@ -247,9 +251,9 @@ page_head('תקציב – תנועות');
 <tr<?= $r['category'] === '' ? ' class="unm"' : '' ?>><td class="n"><?= e(date('d/m/Y', strtotime($r['tx_date']))) ?><input type="hidden" name="ids[]" value="<?= $id ?>"></td><td><?= $r['is_income'] ? e($r['name']) : '<a href="budget_suppliers.php?y=all&amp;s=' . rawurlencode(trim($r['name'])) . '">' . e($r['name']) . '</a>' ?></td><td><?= e($r['descr']) ?></td><td><?= e($r['ref']) ?></td>
 <td class="n<?= $r['is_income'] ? ' ok' : '' ?>"><bdi dir="ltr"><?= $r['is_income'] ? '+' : '' ?><?= e(budget_money($r['amount'])) ?></bdi></td>
 <td><select name="cat[<?= $id ?>]"><?= $opt($cats, $r['category'], '— לא משויך —') ?></select></td><td><select name="unit[<?= $id ?>]" aria-label="יחידה"><?= $opt($units, (string)$r['unit']) ?></select></td>
-<?php foreach (['inv' => ['has_invoice', 'חשבונית'], 'rec' => ['has_receipt', 'קבלה']] as $k => [$col, $lb]): ?><td class="bdc"><input type="checkbox" name="<?= $k ?>[<?= $id ?>]" value="1"<?= $r[$col] ? ' checked' : '' ?> aria-label="<?= $lb ?>"><?php if (!$r[$col] && !empty($r['doc_na']) && !$r['is_income']): ?><span class="mu" title="<?= !empty($r['doc_auto']) ? 'זוהה אוטומטית: לתנועה כזו אין חשבונית' : 'סומן שלא נדרש מסמך' ?>">לא נדרש</span><?php endif; ?><?php if ($hasPay): ?><span class="bdu<?= $r[$col] ? ' on' : '' ?>" data-tx="<?= $id ?>" data-k="<?= $k ?>"><?= bdoc_html($bdocs[$id][$k] ?? []) ?><label class="bdup">+ העלאה<input type="file" accept="application/pdf,image/jpeg,image/png,image/webp" hidden></label></span><?php endif; ?></td><?php endforeach; ?>
+<?php if (!$r['is_income'] && !empty($r['doc_na']) && !$r['has_invoice'] && !$r['has_receipt']): ?><td class="bdc mu" colspan="2" title="<?= !empty($r['doc_auto']) ? 'זוהה אוטומטית: לתנועה כזו אין חשבונית' : 'סומן שלא נדרש מסמך' ?>">לא נדרש מסמך</td><?php else: foreach (['inv' => ['has_invoice', 'חשבונית'], 'rec' => ['has_receipt', 'קבלה']] as $k => [$col, $lb]): ?><td class="bdc"><input type="checkbox" name="<?= $k ?>[<?= $id ?>]" value="1"<?= $r[$col] ? ' checked' : '' ?> aria-label="<?= $lb ?>"></td><?php endforeach; endif; ?>
 <?php if ($hasPay): ?><td><?php if (!$r['is_income']): ?><input type="checkbox" name="paid[<?= $id ?>]" value="1"<?= $r['paid'] ? ' checked' : '' ?> aria-label="שולם"><?php endif; ?></td><?php endif; ?>
-<td class="n act"><div class="pacts"><a class="btn sec" href="<?= e($self . (str_contains($self, '?') ? '&' : '?') . 'edit=' . $id) ?>#edrow">עריכה</a><button class="dg" name="del" value="<?= $id ?>" data-confirm="למחוק את התנועה?" formnovalidate>מחיקה</button></div></td></tr>
+<td class="n act"><div class="pacts"><a class="btn sec" href="<?= e($self . (str_contains($self, '?') ? '&' : '?') . 'edit=' . $id) ?>#edrow">עריכה</a><a class="btn sec" href="audit.php?e=budget&amp;i=<?= $id ?>" title="מי ביצע פעולות על התנועה הזו ומתי">היסטוריה</a><button class="dg" name="del" value="<?= $id ?>" data-confirm="למחוק את התנועה?" formnovalidate>מחיקה</button></div></td></tr>
 <?php if ($inline && (int)$ed['id'] === $id): ?><tr class="edr" id="edrow"><td colspan="<?= $hasPay ? 11 : 10 ?>"><b>עריכת תנועה</b><div class="bar edf"><?= $fields(' form="edform"', $ed) ?>
   <button form="edform">שמירת שינויים</button><a class="btn sec" href="<?= e($self) ?>">ביטול</a>
   <?php if ($hasPay && !$ed['is_income']): ?><button form="edtp" class="sec" data-confirm="להעביר את ההוצאה לחלונית &quot;לתשלום&quot;? היא תוסר מרשימת התנועות ותחזור אליה רק אחרי שתסומן כשולמה.">העברה ל&quot;לתשלום&quot;</button><?php endif; ?></div></td></tr><?php endif; ?>

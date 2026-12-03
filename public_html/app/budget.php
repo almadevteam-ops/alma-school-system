@@ -2,7 +2,7 @@
 require __DIR__ . '/../../private/lib/bootstrap.php';
 require_role(['admin']);
 try { bpay_remind_lazy(); bdrive_lazy(); } catch (Throwable $t) {}
-$f = budget_filters(); [$wh, $a] = budget_where(['range' => $f['range'], 'unit' => $f['unit'], 'month' => $f['month']]); $units = budget_units();
+budget_nodoc_sweep_soon(); $f = budget_filters(); [$wh, $a] = budget_where(['range' => $f['range'], 'unit' => $f['unit'], 'month' => $f['month']]); $units = budget_units();
 $one = function (string $sql, array $p = []) { $q = db()->prepare($sql); $q->execute($p); return $q->fetchAll(); };
 $t = $one("SELECT SUM(CASE WHEN is_income=0 THEN amount ELSE 0 END) ex, SUM(CASE WHEN is_income=1 THEN amount ELSE 0 END) inc, COUNT(*) n, SUM(category='') un_n, SUM(CASE WHEN category='' AND is_income=0 THEN amount ELSE 0 END) un_s, SUM(is_income=0 AND has_invoice=0 AND doc_na=0) ni, SUM(is_income=0 AND has_receipt=0 AND doc_na=0) nr FROM budget_tx $wh", $a)[0];
 $ex = (float)$t['ex']; $inc = (float)$t['inc']; $n = (int)$t['n'];
@@ -18,6 +18,7 @@ page_head('תקציב – סיכום');
 ?>
 <h1>תקציב בית הספר – סיכום <?= $f['y'] === null ? '' : e(budget_year_label($f['y'])) ?><?= $f['month'] !== '' ? ' · ' . e(budget_month_label($f['month'])) : '' ?><?= $f['unit'] !== '' ? ' · ' . e($f['unit']) : '' ?></h1>
 <?= bpay_banner() ?>
+<?= cash_status_cards() ?>
 <form method="get" class="bar auto"><?= budget_year_select($f) ?><?= budget_month_select($f) ?><?php if ($f['unit'] !== '') echo '<input type="hidden" name="unit" value="' . e($f['unit']) . '">'; ?></form>
 <p class="subnav"><?= $uTab('', 'כל היחידות') ?> <?php foreach ($units as $u) echo $uTab($u, $u) . ' '; ?></p>
 <?php if ($n === 0): ?>

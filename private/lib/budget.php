@@ -334,6 +334,8 @@ function budget_where(array $f): array {
     case 'nb': $w[] = 'has_invoice = 0 AND has_receipt = 0 AND doc_na = 0'; break; case 'ok': $w[] = 'has_invoice = 1 AND has_receipt = 1'; break;
   }
   if (($f['month'] ?? '') !== '' && preg_match('/^\d{4}-\d{2}$/', (string)$f['month'])) { $w[] = "DATE_FORMAT(tx_date,'%Y-%m') = ?"; $a[] = $f['month']; }
+  foreach (['amin' => '>=', 'amax' => '<='] as $k => $op) if (($f[$k] ?? '') !== '' && is_numeric($f[$k])) { $w[] = 'ABS(amount) ' . $op . ' ?'; $a[] = (float)$f[$k]; }
+  foreach (['dfrom' => '>=', 'dto' => '<='] as $k => $op) if (preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($f[$k] ?? ''))) { $w[] = 'tx_date ' . $op . ' ?'; $a[] = $f[$k]; }
   $q = trim((string)($f['q'] ?? ''));
   if ($q !== '') { $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $q) . '%'; $w[] = "(name LIKE ? OR descr LIKE ? OR ref LIKE ? OR category LIKE ? OR unit LIKE ? OR CAST(amount AS CHAR) LIKE ? OR DATE_FORMAT(tx_date,'%d/%m/%Y') LIKE ?)"; array_push($a, $like, $like, $like, $like, $like, $like, $like); }
   return [$w ? 'WHERE ' . implode(' AND ', $w) : '', $a];
@@ -351,7 +353,9 @@ function budget_filters(): array {
   $type = (string)($_GET['type'] ?? ''); if (!in_array($type, ['in', 'out'], true)) $type = '';
   $doc = (string)($_GET['doc'] ?? ''); if (!in_array($doc, ['ni', 'nr', 'nb', 'ok'], true)) $doc = '';
   $mo = (string)($_GET['month'] ?? ''); if (!preg_match('/^\d{4}-\d{2}$/', $mo)) $mo = '';
-  return ['y' => $y, 'yr' => $y === null ? 'all' : (string)$y, 'years' => $ys, 'range' => budget_range($y), 'cat' => mb_substr($cat, 0, 100), 'unit' => $unit, 'type' => $type, 'doc' => $doc, 'month' => $mo, 'q' => mb_substr(trim((string)($_GET['q'] ?? '')), 0, 100)];
+  return ['y' => $y, 'yr' => $y === null ? 'all' : (string)$y, 'years' => $ys, 'range' => budget_range($y), 'cat' => mb_substr($cat, 0, 100), 'unit' => $unit, 'type' => $type, 'doc' => $doc, 'month' => $mo, 'q' => mb_substr(trim((string)($_GET['q'] ?? '')), 0, 100),
+    'amin' => ($v = str_replace([',', ' '], '', (string)($_GET['amin'] ?? ''))) !== '' && is_numeric($v) ? $v : '', 'amax' => ($v = str_replace([',', ' '], '', (string)($_GET['amax'] ?? ''))) !== '' && is_numeric($v) ? $v : '',
+    'dfrom' => preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['dfrom'] ?? '')) ? (string)$_GET['dfrom'] : '', 'dto' => preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['dto'] ?? '')) ? (string)$_GET['dto'] : ''];
 }
 /** שם חודש בעברית מתוך YYYY-MM, למשל "נובמבר 2026". */
 function budget_month_label(string $ym): string {
@@ -416,4 +420,11 @@ function budget_nodoc_learn(string $name): bool {
   $k = mb_substr(budget_nodoc_norm($name), 0, 120);
   if (!budget_nodoc_ready() || mb_strlen($k) < 4 || isset(budget_nodoc_rules(true)[$k])) return false;
   db()->prepare('INSERT IGNORE INTO budget_nodoc_rules (kw, created_at) VALUES (?,?)')->execute([$k, now()]); budget_nodoc_rules(true); return true;
+}
+/** מריצה את הסימון האוטומטי לכל היותר פעם בכמה דקות לכל משתמשת (כדי שתנועות חדשות יסומנו גם בלי להיכנס להתאמת בנק). */
+function budget_nodoc_sweep_soon(): void {
+  if (!budget_nodoc_ready()) return;
+  if (isset($_SESSION['nd_sw']) && time() - (int)$_SESSION['nd_sw'] < 120) return;
+  $_SESSION['nd_sw'] = time();
+  try { budget_nodoc_sweep(); } catch (Throwable $t) { error_log('[alma] nodoc sweep: ' . $t->getMessage()); }
 }

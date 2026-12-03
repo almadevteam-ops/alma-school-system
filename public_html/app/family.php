@@ -99,15 +99,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       if (!$err) {
         $pdo->prepare('INSERT INTO payments (family_id, charge_id, for_month, amount, paid_on, method, ref, note, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
           ->execute([$id, $chargeId, ($fm >= 1 && $fm <= 12) ? $fm : null, $amt, $date, $method, $ref, $note, $u['id'], now()]);
+        $newPid = (int)$pdo->lastInsertId();
         audit('payment_add', 'family', (string)$id, "$amt " . $method . ($fm ? " חודש $fm" : ''));
-        redirect('family.php?id=' . $id . '&open=pay&m=' . rawurlencode('התשלום נרשם.'));
+        $rm = 'התשלום נרשם.';
+        if ($method === 'check' && !empty($_POST['ned_rc']) && in_array($u['role'], ['admin', 'secretary'], true) && nedarim_ready()) { [, $rmm] = nedarim_issue_receipt($newPid, (string)($_POST['ned_payer'] ?? ''), (string)($u['name'] ?: $u['username'])); $rm .= ' ' . $rmm; }
+        redirect('family.php?id=' . $id . '&open=pay&m=' . rawurlencode($rm));
       }
     }
+  } elseif ($act === 'ned_receipt' && in_array($u['role'], ['admin', 'secretary'], true)) {
+    $pid = (int)($_POST['pid'] ?? 0); $own = $pdo->prepare('SELECT 1 FROM payments WHERE id = ? AND family_id = ?'); $own->execute([$pid, $id]);
+    if (!$own->fetchColumn()) redirect('family.php?id=' . $id . '&open=pay&m=' . rawurlencode('התשלום לא נמצא.'));
+    [, $rmm] = nedarim_issue_receipt($pid, (string)($_POST['ned_payer'] ?? ''), (string)($u['name'] ?: $u['username']));
+    redirect('family.php?id=' . $id . '&open=pay&m=' . rawurlencode($rmm));
   } elseif ($act === 'void_payment') {
     $pid = (int)($_POST['pid'] ?? 0);
+    $hadRc = false; if (nedarim_has_chk()) { $hq = $pdo->prepare('SELECT 1 FROM payments WHERE id = ? AND family_id = ? AND ned_inc_id IS NOT NULL AND voided_at IS NULL'); $hq->execute([$pid, $id]); $hadRc = (bool)$hq->fetchColumn(); }
     $pdo->prepare('UPDATE payments SET voided_at = ?, voided_by = ? WHERE id = ? AND family_id = ? AND voided_at IS NULL')->execute([now(), $u['id'], $pid, $id]);
     audit('payment_void', 'family', (string)$id, 'תשלום ' . $pid);
-    redirect('family.php?id=' . $id . '&open=pay&m=' . rawurlencode('התשלום בוטל (נשמר ביומן).'));
+    redirect('family.php?id=' . $id . '&open=pay&m=' . rawurlencode('התשלום בוטל (נשמר ביומן).' . ($hadRc ? ' שים לב: הצ׳ק כבר נשלח לנדרים פלוס. את ההכנסה והקבלה שם צריך לבטל ידנית בנדרים פלוס.' : '')));
   } elseif ($act === 'month_set') {
     $m = (int)($_POST['month'] ?? 0); $op = (string)($_POST['op'] ?? '');
     if ($m < 1 || $m > (int)$fam['months'] || !in_array($op, ['paid', 'w', 'r', 'n', 'clear', 'amt'], true)) $err = 'בחירת חודש או פעולה לא תקינה.';
@@ -265,6 +274,7 @@ page_head($fam['name']);
 </div>
 <?php endif; ?>
 <?php notes_card(array_map(fn($x) => ['id' => $x['id'], 'name' => $x['name']], $studs), 'family.php?id=' . $id); ?>
+<?php $canRc = in_array($u['role'], ['admin', 'secretary'], true) && nedarim_ready() && nedarim_has_chk(); $npay = $canRc ? nedarim_payers($id) : []; ?>
 <?php sec_open('pay', 'רישום תשלום והיסטוריה', count($pays) . ' תשלומים · שולם ' . money($sum['paid']), '₪'); ?>
   <form method="post" class="bar"><?= csrf_field() ?><?= once_field('payment') ?><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="act" value="add_payment">
     <label>סכום (₪)<input name="amount" inputmode="decimal" required></label>
@@ -274,17 +284,21 @@ page_head($fam['name']);
     <label>חודש (לשכר לימוד)<select name="for_month"><option value="0">אוטומטי – לפי הסדר</option><?php foreach (SCHOOL_MONTHS as $k => $v) if ($k <= (int)$fam['months']) echo '<option value="' . $k . '">' . e($v) . '</option>'; ?></select></label>
     <label>אסמכתא / מס׳ צ׳ק<input name="ref" maxlength="60"></label>
     <label>הערה<input name="note" maxlength="255"></label>
+    <?php if ($canRc): ?><label class="chk"><input type="checkbox" name="ned_rc" value="1" checked> בצ׳ק: לשלוח לנדרים פלוס ולהפיק קבלה</label>
+    <?php if (count($npay) > 1): ?><label>הקבלה על שם<select name="ned_payer"><?php foreach ($npay as $k => $pp) echo '<option value="' . e($k) . '">' . e($pp['label'] . ': ' . $pp['name']) . '</option>'; ?></select></label><?php endif; endif; ?>
     <button>רישום</button>
   </form>
   <p class="mu" id="pvbox" data-url="family.php?id=<?= $id ?>&pv=1" aria-live="polite"></p>
+  <?php if ($canRc): ?><p class="mu">תשלום בצ׳ק: אחרי הרישום הצ׳ק נשלח לנדרים פלוס כהכנסה חיצונית והקבלה מופקת דרך איזיקאונט (סוג הקבלה: <?= e(NEDARIM_RCPT_TYPES[nedarim_rcpt_type()]) ?>). חובה למלא את מספר הצ׳ק (ספרות). תשלום במזומן או בהעברה לא נשלח לנדרים פלוס ולא מופקת לו קבלה.</p><?php endif; ?>
   <p class="mu">לא מקלידים מספרי כרטיס אשראי. החיוב עצמו מתבצע בנדרים פלוס, ופה נרשם רק שהתשלום התקבל.</p>
-  <div class="sc"><table><tr><th>תאריך</th><th>סכום</th><th>אמצעי</th><th>עבור</th><th>אסמכתא</th><th>הערה</th><th>נרשם ע״י</th><th></th></tr>
+  <div class="sc"><table><tr><th>תאריך</th><th>סכום</th><th>אמצעי</th><th>עבור</th><th>אסמכתא</th><th>הערה</th><th>נרשם ע״י</th><?php if ($canRc): ?><th>קבלה</th><?php endif; ?><th></th></tr>
   <?php foreach ($pays as $p): $v = $p['voided_at'] !== null; ?>
     <tr class="<?= $v ? 'void' : '' ?>"><td><?= e(date_out($p['paid_on'])) ?></td><td><?= e(money($p['amount'])) ?></td><td><?= e(method_label($p['method'])) ?></td>
     <td><?= $p['charge_id'] ? e($chargeNames[$p['charge_id']] ?? 'חיוב') : 'שכר לימוד' . ($p['for_month'] ? ' – ' . e(SCHOOL_MONTHS[(int)$p['for_month']] ?? '') : '') ?></td>
     <td><?= e($p['ref']) ?></td><td><?= e($p['note']) ?></td><td><?= e($p['who'] ?? '') ?></td>
+    <?php if ($canRc): ?><td><?php if ($p['method'] === 'check' && !$v): if (!empty($p['ned_receipt_at'])): ?><span class="ok">הופקה ✓</span><?php else: ?><form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="act" value="ned_receipt"><input type="hidden" name="pid" value="<?= (int)$p['id'] ?>"><?php if (count($npay) > 1): ?><select name="ned_payer" aria-label="על שם"><?php foreach ($npay as $k => $pp) echo '<option value="' . e($k) . '">' . e($pp['label']) . '</option>'; ?></select> <?php endif; ?><button class="sec" data-confirm="לשלוח את הצ׳ק לנדרים פלוס ולהפיק קבלה?"><?= !empty($p['ned_inc_id']) ? 'הפקת קבלה (נשלח, ממתין)' : 'שליחה והפקת קבלה' ?></button></form><?php if (!empty($p['ned_err'])): ?><br><span class="er"><?= e($p['ned_err']) ?></span><?php endif; endif; endif; ?></td><?php endif; ?>
     <td><?php if ($v): ?><span class="mu">בוטל</span><?php else: ?><form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="act" value="void_payment"><input type="hidden" name="pid" value="<?= (int)$p['id'] ?>"><button class="sec">ביטול</button></form><?php endif; ?></td></tr>
-  <?php endforeach; if (!$pays) echo '<tr><td colspan="8" class="mu">עדיין לא נרשמו תשלומים.</td></tr>'; ?>
+  <?php endforeach; if (!$pays) echo '<tr><td colspan="9" class="mu">עדיין לא נרשמו תשלומים.</td></tr>'; ?>
   </table></div>
 <?php sec_close(); ?>
 <?php rem_section($u, $id, null, $id, 'תזכורת גבייה – משפחת ' . $fam['name'], 'להתקשר למשפחה ' . $fam['name'] . ' ולשאול מה עם התשלום.', 'להזכיר למשפחה או להתקשר'); ?>

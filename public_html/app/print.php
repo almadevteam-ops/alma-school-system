@@ -13,7 +13,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($jid) {
       $j = db()->prepare('SELECT pages, copies, orig_name FROM print_jobs WHERE id = ?'); $j->execute([$jid]); $j = $j->fetch();
       audit('print_submit', 'print', (string)$jid, $j['orig_name'] . ' · ' . $j['pages'] . ' עמ׳ × ' . $j['copies']);
-      redirect('print.php?m=' . rawurlencode('נשלח להדפסה (' . $j['pages'] . ' עמודים' . ((int)$j['copies'] > 1 ? ' × ' . $j['copies'] . ' עותקים' : '') . '). המכונה בבית הספר תדפיס בדקות הקרובות.'));
+      $pend = print_needs_approval($uid);
+      redirect('print.php?m=' . rawurlencode(($pend ? 'נשלח לאישור המזכירה (' : 'נשלח להדפסה (') . $j['pages'] . ' עמודים' . ((int)$j['copies'] > 1 ? ' × ' . $j['copies'] . ' עותקים' : '') . ').' . ($pend ? ' ההדפסה תתחיל אחרי שהמזכירה תאשר אותה.' : ' המכונה בבית הספר תדפיס בדקות הקרובות.')));
     }
     $err = $e;
   } elseif ($act === 'cancel') {
@@ -22,7 +23,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 $quota = print_quota_of($uid); $used = print_used($uid); $left = max(0, $quota - $used); $pc = $quota > 0 ? min(100, (int)round($used / $quota * 100)) : 100;
 $allowed = print_allowed_stations($uid); $stn = print_station_for($uid);
-$q = db()->prepare('SELECT * FROM print_jobs WHERE user_id = ? ORDER BY id DESC LIMIT 25'); $q->execute([$uid]); $jobs = $q->fetchAll();
+$q = db()->prepare('SELECT * FROM print_jobs WHERE user_id = ? ORDER BY id DESC LIMIT 60'); $q->execute([$uid]); $jobs = $q->fetchAll();
 page_head('הדפסות');
 ?>
 <h1>הדפסות</h1>
@@ -40,16 +41,17 @@ page_head('הדפסות');
   <label>מספר עותקים<input type="number" name="copies" value="1" min="1" max="<?= PRINT_MAX_COPIES ?>" required></label>
   <label>גודל נייר<select name="paper"><option value="A4">A4</option><option value="A3">A3</option></select></label>
   <label class="chk"><input type="checkbox" name="duplex" value="1" checked> הדפסה דו־צדדית</label>
-  <div class="wide"><button>שליחה להדפסה</button> <span class="mu">הקובץ נמחק מהשרת מיד אחרי ההדפסה. מסמך Word אפשר לשמור כ-PDF (שמירה בשם ← PDF).</span></div>
+  <div class="wide"><button>שליחה להדפסה</button> <span class="mu"><?= print_keep_days() > 0 ? 'הקובץ נשמר מוצפן ' . print_keep_days() . ' ימים כדי שאפשר יהיה להדפיס אותו שוב, ואז נמחק.' : 'הקובץ נמחק מהשרת מיד אחרי ההדפסה.' ?> מסמך Word אפשר לשמור כ-PDF (שמירה בשם ← PDF).</span></div>
 </form>
+<?php if (print_needs_approval($uid)): ?><p class="mu">ההדפסות שלך עוברות לאישור המזכירה לפני שהן מודפסות.</p><?php endif; ?>
 <h2>ההדפסות האחרונות שלי</h2>
 <?php if (!$jobs): ?><p class="mu">עוד לא שלחת הדפסות.</p><?php else: ?>
 <table class="prt"><tr><th>קובץ</th><th>עמודים</th><th>עותקים</th><th>נשלח</th><th>מצב</th><th></th></tr>
 <?php foreach ($jobs as $j): ?>
   <tr><td data-l="קובץ"><?= e($j['orig_name']) ?></td><td data-l="עמודים"><?= (int)$j['pages'] ?></td><td data-l="עותקים"><?= (int)$j['copies'] ?><?= $j['duplex'] ? ' · דו־צדדי' : '' ?> · <?= e($j['paper']) ?></td>
     <td data-l="נשלח"><?= e(date('d/m H:i', strtotime($j['created_at']))) ?></td>
-    <td data-l="מצב"><span class="pill pj-<?= e($j['status']) ?>"><?= e(PRINT_STATUS[$j['status']] ?? $j['status']) ?></span><?php if ($j['error'] !== ''): ?> <span class="er"><?= e($j['error']) ?></span><?php endif; ?></td>
-    <td><?php if ($j['status'] === 'queued'): ?><form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="act" value="cancel"><input type="hidden" name="id" value="<?= (int)$j['id'] ?>"><button class="sec">ביטול</button></form><?php endif; ?></td></tr>
+    <td data-l="מצב"><span class="pill pj-<?= e($j['status']) ?>"><?= e(PRINT_STATUS[$j['status']] ?? $j['status']) ?></span><?php if ($j['error'] !== ''): ?> <span class="er"><?= e($j['error']) ?></span><?php endif; if (($j['reject_note'] ?? '') !== ''): ?> <span class="er"><?= e($j['reject_note']) ?></span><?php endif; ?></td>
+    <td><?php if (print_job_has_file($j)): ?><a class="btn sec" target="_blank" rel="noopener noreferrer" href="print_view.php?id=<?= (int)$j['id'] ?>">צפייה</a> <?php endif; if (in_array($j['status'], ['done', 'failed'], true) && print_job_has_file($j)) echo print_reprint_form((int)$j['id']); ?><?php if (in_array($j['status'], ['queued', 'pending'], true)): ?><form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="act" value="cancel"><input type="hidden" name="id" value="<?= (int)$j['id'] ?>"><button class="sec">ביטול</button></form><?php endif; ?></td></tr>
 <?php endforeach; ?></table>
 <?php endif; ?>
 <?php page_foot(); ?>

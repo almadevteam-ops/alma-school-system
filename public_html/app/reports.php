@@ -5,8 +5,15 @@ $allowed = reports_allowed($u['role']); $cat = reports_catalog();
 $q = trim((string)($_GET['q'] ?? '')); $r = (string)($_GET['r'] ?? ''); $why = ''; $nomatch = false;
 
 // בקשה בטקסט חופשי: מתרגמים לדוח ופרמטרים ומעבירים לדף הדוח (המשתמשת יכולה לתקן בטופס)
-if ($q !== '' && $r === '' ) {
-  $hit = reports_interpret(mb_substr($q, 0, 300), $allowed);
+$aiMsg = ''; $usedAi = false;
+if ($q !== '' && $r === '') {
+  $hit = null;
+  if (ai_enabled() && ai_rate_ok((int)$u['id'])) {   // בינה מלאכותית: מבינה כל ניסוח. נשלח רק נוסח הבקשה (בלי נתונים)
+    $plan = ai_report_plan(mb_substr($q, 0, 300), $allowed); $usedAi = true;
+    if ($plan && isset($plan['clarify'])) $aiMsg = $plan['clarify']; elseif ($plan) $hit = $plan;
+    audit('ai_ask', 'report', '', $plan ? ($plan['id'] ?? 'clarify') : 'fallback');
+  }
+  if (!$hit && $aiMsg === '') $hit = reports_interpret(mb_substr($q, 0, 300), $allowed);   // גיבוי: כללים בעברית על השרת
   if ($hit) { $qs = ['r' => $hit['id'], 'why' => $hit['why'], 'q' => $q]; foreach ($hit['params'] as $k => $v) $qs['p_' . $k] = $v; redirect('reports.php?' . http_build_query($qs)); }
   $nomatch = true;
 }
@@ -35,9 +42,9 @@ $examples = ['מי לא שילם', 'מי בפיגור מעל 1000', 'מי שיל
   <input id="rq" name="q" value="<?= e($q) ?>" maxlength="300" placeholder="כתבו מה אתם רוצים, למשל: מי לא שילם באוקטובר עד דצמבר" autocomplete="off">
   <button>הפקת דוח</button>
 </form>
-<?php if ($nomatch): ?><p class="er">לא הצלחתי להבין את הבקשה. אפשר לנסות ניסוח אחר, או לבחור דוח מהרשימה למטה.</p><?php endif; ?>
+<?php if ($nomatch): ?><p class="er"><?= $aiMsg !== '' ? e($aiMsg) : 'לא הצלחתי להבין את הבקשה. אפשר לנסות ניסוח אחר, או לבחור דוח מהרשימה למטה.' ?></p><?php endif; ?>
 <?php if ($r === ''): ?>
-  <p class="mu np">החיפוש מבין בקשות נפוצות בעברית (מי שילם, מי בפיגור, חודשים, סכומים, כיתות, ספקים וחשבוניות). הוא פועל על השרת בלבד ואינו שולח נתונים החוצה. דוגמאות:</p>
+  <p class="mu np"><?= ai_enabled() ? 'החיפוש החכם מבין כל ניסוח בעברית ובונה את הדוח. נשלח אליו רק נוסח הבקשה, בלי נתוני תלמידות, גבייה או בנק.' : 'החיפוש מבין בקשות נפוצות בעברית (מי שילם, מי בפיגור, חודשים, סכומים, כיתות, ספקים וחשבוניות) ופועל על השרת בלבד.' ?> דוגמאות:</p>
   <p class="np chips"><?php foreach ($examples as $x) echo '<a class="chip" href="reports.php?q=' . e(urlencode($x)) . '">' . e($x) . '</a> '; ?></p>
   <?php $groups = []; foreach ($allowed as $id => $d) $groups[$d['group']][$id] = $d; foreach ($groups as $g => $items): ?>
     <h2><?= e($g) ?></h2>

@@ -37,7 +37,7 @@ if ($a === 'file') {
 if ($a === 'done') {
   $ok = (string)($_POST['ok'] ?? '') === '1'; $msg = mb_substr(trim((string)($_POST['msg'] ?? '')), 0, 240);
   db()->prepare('UPDATE print_jobs SET status = ?, error = ?, finished_at = ? WHERE id = ?')->execute([$ok ? 'done' : 'failed', $ok ? '' : ($msg !== '' ? $msg : 'ההדפסה נכשלה בתחנת ההדפסה.'), now(), $id]);
-  print_drop_file((string)$j['stored']);
+  if (print_keep_days() === 0) { print_drop_file((string)$j['stored']); db()->prepare("UPDATE print_jobs SET stored = '' WHERE id = ?")->execute([$id]); }   // אחרת נשמר להדפסה חוזרת עד פקיעת תקופת השמירה
   pa_out(200, ['ok' => true]);
 }
 pa_out(400, ['ok' => false, 'msg' => 'bad action']);

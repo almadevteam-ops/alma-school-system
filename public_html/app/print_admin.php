@@ -2,7 +2,7 @@
 require __DIR__ . '/../../private/lib/bootstrap.php';
 $u = require_role(['admin', 'secretary']);
 if (!print_can_manage($u)) redirect('print.php');
-$msg = ''; $err = ''; $newKey = ''; $newSid = 0; $newName = '';
+$msg = (string)($_GET['msg'] ?? ''); $err = ''; $newKey = ''; $newSid = 0; $newName = '';
 if (!print_ready()) { page_head('ניהול הדפסה'); echo '<h1>ניהול הדפסה</h1><p class="aptn">כדי להפעיל הדפסה יש להריץ "עדכון מסד נתונים" (תחזוקה).</p>'; page_foot(); exit; }
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   csrf_check(); $act = (string)($_POST['act'] ?? '');
@@ -46,16 +46,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       $v = trim((string)$v); $id = (int)$id;
       db()->prepare('UPDATE users SET print_quota = ? WHERE id = ?')->execute([$v === '' ? null : max(0, min(100000, (int)$v)), $id]);
     }
-    audit('print_quota', 'print', '', 'ברירת מחדל ' . $d); $msg = 'המכסות נשמרו.';
+    if (print_has_approval()) foreach ((array)($_POST['apr'] ?? []) as $id => $_) { $id = (int)$id; db()->prepare("UPDATE users SET print_approval = ? WHERE id = ? AND role = 'teacher'")->execute([isset($_POST['ap'][$id]) ? 1 : 0, $id]); }
+    setting_set('print_keep_days', (string)max(0, min(365, (int)($_POST['keep'] ?? 30))), $u['username']);
+    audit('print_quota', 'print', '', 'ברירת מחדל ' . $d . ' · שמירת קבצים ' . max(0, min(365, (int)($_POST['keep'] ?? 30))) . ' ימים · אישור מזכירה עודכן'); $msg = 'ההגדרות נשמרו.';
   } elseif ($act === 'cancel') {
     $msg = print_cancel((int)($_POST['id'] ?? 0), null) ? 'ההדפסה בוטלה.' : 'אי אפשר לבטל: ההדפסה כבר התחילה או הסתיימה.';
   }
 }
 print_housekeeping();
 $def = print_default_quota(); $stations = $u['role'] === 'admin' ? print_stations() : print_allowed_stations((int)$u['id']); $owners = db()->query("SELECT id, display_name FROM users WHERE active = 1 AND role IN ('secretary','admin') ORDER BY display_name")->fetchAll();
-$teachers = db()->query("SELECT id, display_name, username, role, print_quota FROM users WHERE active = 1 AND role IN ('teacher','printer','secretary','admin') ORDER BY FIELD(role,'teacher','printer','secretary','admin'), display_name")->fetchAll();
+$teachers = db()->query("SELECT id, display_name, username, role, print_quota" . (print_has_approval() ? ', print_approval' : '') . " FROM users WHERE active = 1 AND role IN ('teacher','printer','secretary','admin') ORDER BY FIELD(role,'teacher','printer','secretary','admin'), display_name")->fetchAll();
 $used = []; foreach ($teachers as $t) $used[(int)$t['id']] = print_used((int)$t['id']);
-$jobs = db()->query('SELECT j.*, u.display_name who FROM print_jobs j LEFT JOIN users u ON u.id = j.user_id ORDER BY j.id DESC LIMIT 60')->fetchAll();
+$cur = (int)($_GET['st'] ?? 0); $curSt = null; foreach ($stations as $x) if ((int)$x['id'] === $cur) $curSt = $x;
+if ($cur && !$curSt) $cur = 0;
+if (($act ?? '') === 'st_del') $cur = 0;
+$jq = db()->prepare('SELECT j.*, u.display_name who FROM print_jobs j LEFT JOIN users u ON u.id = j.user_id ' . ($cur ? 'WHERE j.station_id = ? ' : '') . 'ORDER BY j.id DESC LIMIT 60'); $jq->execute($cur ? [$cur] : []); $jobs = $jq->fetchAll();
 $base = (isset($_SERVER['HTTPS']) ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? '') . '/app/print_agent.php';
 page_head('הדפסות');
 ?>
@@ -74,7 +79,22 @@ page_head('הדפסות');
   <p class="mu">אם Windows שואל "להפעיל בכל זאת?" מאשרים. אחרי ההתקנה אפשר למחוק את הקובץ.</p>
   <details><summary>התקנה ידנית (לא נדרש)</summary><p>המפתח (מוצג פעם אחת): <code class="key" dir="ltr"><?= e($newKey) ?></code></p><p>כתובת השרת לסוכן: <code dir="ltr"><?= e($base) ?></code></p></details></div>
 <?php endif; ?>
-<?php foreach ($stations as $st): $sid = (int)$st['id']; $sa = print_station_age($st); $pls = print_station_printers($st); $chosen = (string)$st['printer']; ?>
+<?php if (!$cur): ?>
+<div class="stgrid">
+<?php foreach ($stations as $st): $sa = print_station_age($st); $pc = count(print_station_printers($st)); $on = $sa !== null && $sa < 300; ?>
+  <a class="card tile stt <?= $on ? 'on' : 'off' ?>" href="print_admin.php?st=<?= (int)$st['id'] ?>">
+    <span class="mu">תחנה<?= (int)$st['is_default'] ? ' · ברירת מחדל' : '' ?></span>
+    <b class="stn"><?= e($st['name']) ?></b>
+    <span><?= $on ? '<span class="ok">● מחוברת</span>' : '<span class="er">● לא מחוברת</span>' ?></span>
+    <span class="mu"><?= $pc ?> מדפסות · לחצו לכניסה</span>
+  </a>
+<?php endforeach; ?>
+</div>
+<?php if (!$stations): ?><p class="mu">עוד לא הוגדרה תחנה. אפשר להוסיף למטה.</p><?php endif; ?>
+<?php else: ?>
+<p class="np"><a class="btn sec" href="print_admin.php">‹ כל התחנות</a></p>
+<?php endif; ?>
+<?php foreach ($cur ? [$curSt] : [] as $st): $sid = (int)$st['id']; $sa = print_station_age($st); $pls = print_station_printers($st); $chosen = (string)$st['printer']; ?>
 <div class="card pst">
   <form method="post" class="bar"><?= csrf_field() ?><input type="hidden" name="act" value="st_save"><input type="hidden" name="sid" value="<?= $sid ?>">
     <label>שם התחנה<input name="name" value="<?= e($st['name']) ?>" maxlength="80" required></label>
@@ -98,6 +118,7 @@ page_head('הדפסות');
   </div>
 </div>
 <?php endforeach; ?>
+<?php if (!$cur): ?>
 <form method="post" class="card bar"><?= csrf_field() ?><input type="hidden" name="act" value="st_add">
   <label>תחנה חדשה: שם<input name="name" maxlength="80" placeholder="למשל: מזכירה רחל" required></label>
   <label>מזכירה שמדפיסה בה<select name="owner"><option value="">— אף אחת —</option><?php foreach ($owners as $o): ?><option value="<?= (int)$o['id'] ?>"><?= e($o['display_name']) ?></option><?php endforeach; ?></select></label>
@@ -108,21 +129,25 @@ page_head('הדפסות');
   <h2>מכסת עמודים חודשית</h2>
   <p class="mu">עמודים כפול עותקים. עבודות שבוטלו או נכשלו לא נספרות. אפשר להשאיר שדה ריק כדי להשתמש בברירת המחדל.</p>
   <label>ברירת מחדל לכל משתמשת (עמודים בחודש)<input type="number" name="def" value="<?= $def ?>" min="0" max="100000"></label>
-  <table class="prt"><tr><th>משתמשת</th><th>תפקיד</th><th>נוצל החודש</th><th>מכסה אישית</th></tr>
+  <label>כמה ימים לשמור קובץ שהודפס, להדפסה חוזרת (0 = למחוק מיד אחרי ההדפסה)<input type="number" name="keep" value="<?= print_keep_days() ?>" min="0" max="365"></label>
+  <p class="mu">הקבצים נשמרים מוצפנים, ורק מורה (על שלה), מזכירה ומנהלת יכולות לצפות בהם או להדפיס אותם שוב.</p>
+  <table class="prt"><tr><th>משתמשת</th><th>תפקיד</th><th>נוצל החודש</th><th>מכסה אישית</th><?php if (print_has_approval()): ?><th>אישור מזכירה לפני הדפסה</th><?php endif; ?></tr>
   <?php foreach ($teachers as $t): ?>
     <tr><td data-l="משתמשת"><?= e($t['display_name']) ?></td><td data-l="תפקיד"><?= e(ROLES[$t['role']] ?? $t['role']) ?></td><td data-l="נוצל"><?= $used[(int)$t['id']] ?></td>
-      <td data-l="מכסה"><input type="number" name="q[<?= (int)$t['id'] ?>]" value="<?= $t['print_quota'] === null ? '' : (int)$t['print_quota'] ?>" placeholder="<?= $def ?>" min="0" max="100000"></td></tr>
+      <td data-l="מכסה"><input type="number" name="q[<?= (int)$t['id'] ?>]" value="<?= $t['print_quota'] === null ? '' : (int)$t['print_quota'] ?>" placeholder="<?= $def ?>" min="0" max="100000"></td>
+      <?php if (print_has_approval()): ?><td data-l="אישור מזכירה"><?php if ($t['role'] === 'teacher'): ?><input type="hidden" name="apr[<?= (int)$t['id'] ?>]" value="1"><label class="chk"><input type="checkbox" name="ap[<?= (int)$t['id'] ?>]" value="1"<?= (int)($t['print_approval'] ?? 0) === 1 ? ' checked' : '' ?>> דורש אישור</label><?php else: ?><span class="mu">—</span><?php endif; ?></td><?php endif; ?></tr>
   <?php endforeach; ?></table>
-  <button>שמירת מכסות</button>
+  <button>שמירת הגדרות</button>
 </form>
-<h2>כל ההדפסות (60 אחרונות)</h2>
+<?php endif; ?>
+<h2><?= $cur ? 'ההדפסות בתחנה "' . e($curSt['name']) . '"' : 'כל ההדפסות' ?> (60 אחרונות)</h2>
 <?php if (!$jobs): ?><p class="mu">אין הדפסות.</p><?php else: ?>
 <table class="prt"><tr><th>#</th><th>מי</th><th>קובץ</th><th>עמ׳ × עותקים</th><th>נשלח</th><th>מצב</th><th></th></tr>
 <?php foreach ($jobs as $j): ?>
   <tr><td data-l="#"><?= (int)$j['id'] ?></td><td data-l="מי"><?= e($j['who'] ?? '-') ?></td><td data-l="קובץ"><?= e($j['orig_name']) ?></td><td data-l="עמודים"><?= (int)$j['pages'] ?> × <?= (int)$j['copies'] ?> · <?= e($j['paper']) ?><?= $j['duplex'] ? ' · דו־צדדי' : '' ?></td>
     <td data-l="נשלח"><?= e(date('d/m H:i', strtotime($j['created_at']))) ?></td>
     <td data-l="מצב"><span class="pill pj-<?= e($j['status']) ?>"><?= e(PRINT_STATUS[$j['status']] ?? $j['status']) ?></span><?php if ($j['error'] !== ''): ?> <span class="er"><?= e($j['error']) ?></span><?php endif; ?></td>
-    <td><?php if ($j['status'] === 'queued'): ?><form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="act" value="cancel"><input type="hidden" name="id" value="<?= (int)$j['id'] ?>"><button class="sec">ביטול</button></form><?php endif; ?></td></tr>
+    <td><?php if (print_job_has_file($j)): ?><a class="btn sec" target="_blank" rel="noopener noreferrer" href="print_view.php?id=<?= (int)$j['id'] ?>">צפייה</a> <?php endif; if (in_array($j['status'], ['done', 'failed'], true) && print_job_has_file($j)) echo print_reprint_form((int)$j['id']); ?><?php if (in_array($j['status'], ['queued', 'pending'], true)): ?><form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="act" value="cancel"><input type="hidden" name="id" value="<?= (int)$j['id'] ?>"><button class="sec">ביטול</button></form><?php endif; ?></td></tr>
 <?php endforeach; ?></table>
 <?php endif; ?>
 <?php page_foot(); ?>

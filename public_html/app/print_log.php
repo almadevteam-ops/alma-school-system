@@ -2,7 +2,7 @@
 require __DIR__ . '/../../private/lib/bootstrap.php';
 $u = require_role(['admin', 'secretary']);
 if (!print_ready()) { page_head('הדפסות'); echo '<h1>הדפסות</h1><p class="aptn">כדי להפעיל הדפסה יש להריץ "עדכון מסד נתונים" (תחזוקה).</p>'; page_foot(); exit; }
-$msg = '';
+$msg = (string)($_GET['msg'] ?? '');
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   csrf_check();
   if ((string)($_POST['act'] ?? '') === 'cancel') { $id = (int)($_POST['id'] ?? 0); if (print_cancel($id, null)) { audit('print_cancel', 'print', (string)$id, 'מהיומן'); $msg = 'ההדפסה בוטלה.'; } else $msg = 'אי אפשר לבטל: ההדפסה כבר התחילה או הסתיימה.'; }
@@ -30,8 +30,8 @@ page_head('כל ההדפסות');
   <tr><td data-l="#"><?= (int)$j['id'] ?></td><td data-l="של מי"><?= e($j['who'] ?? '-') ?><?= $j['by_name'] ? ' <span class="mu">(נשלח ע"י ' . e($j['by_name']) . ')</span>' : '' ?></td><td data-l="קובץ"><?= e($j['orig_name']) ?></td>
     <td data-l="עמודים"><?= (int)$j['pages'] ?> × <?= (int)$j['copies'] ?> · <?= e($j['paper']) ?><?= $j['duplex'] ? ' · דו־צדדי' : '' ?></td><td data-l="תחנה"><?= e($j['station'] ?? '-') ?></td>
     <td data-l="נשלח"><?= e(date('d/m H:i', strtotime($j['created_at']))) ?></td>
-    <td data-l="מצב"><span class="pill pj-<?= e($j['status']) ?>"><?= e(PRINT_STATUS[$j['status']] ?? $j['status']) ?></span><?php if ($j['error'] !== ''): ?> <span class="er"><?= e($j['error']) ?></span><?php endif; ?></td>
-    <td><?php if ($j['status'] === 'queued'): ?><form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="act" value="cancel"><input type="hidden" name="id" value="<?= (int)$j['id'] ?>"><button class="sec">ביטול</button></form><?php endif; ?></td></tr>
+    <td data-l="מצב"><span class="pill pj-<?= e($j['status']) ?>"><?= e(PRINT_STATUS[$j['status']] ?? $j['status']) ?></span><?php if ($j['error'] !== ''): ?> <span class="er"><?= e($j['error']) ?></span><?php endif; if (($j['reject_note'] ?? '') !== ''): ?> <span class="er"><?= e($j['reject_note']) ?></span><?php endif; ?></td>
+    <td><?php if (print_job_has_file($j)): ?><a class="btn sec" target="_blank" rel="noopener noreferrer" href="print_view.php?id=<?= (int)$j['id'] ?>">צפייה</a> <?php endif; if (in_array($j['status'], ['done', 'failed'], true) && print_job_has_file($j)) echo print_reprint_form((int)$j['id']); ?><?php if (in_array($j['status'], ['queued', 'pending'], true)): ?><form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="act" value="cancel"><input type="hidden" name="id" value="<?= (int)$j['id'] ?>"><button class="sec">ביטול</button></form><?php endif; ?></td></tr>
 <?php endforeach; ?></table>
 <?php endif; ?>
 <?php page_foot(); ?>

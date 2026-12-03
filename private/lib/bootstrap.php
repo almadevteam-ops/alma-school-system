@@ -72,6 +72,12 @@ require_once __DIR__ . '/files.php';
 require_once __DIR__ . '/import.php';
 require_once __DIR__ . '/collection.php';
 require_once __DIR__ . '/reports.php';
+require_once __DIR__ . '/audit_labels.php';
+require_once __DIR__ . '/cash.php';
+require_once __DIR__ . '/collrecon.php';
+require_once __DIR__ . '/mail_inv.php';
+require_once __DIR__ . '/ai.php';
+require_once __DIR__ . '/assistant.php';
 require_once __DIR__ . '/mailing.php';
 require_once __DIR__ . '/leads.php';
 require_once __DIR__ . '/nedarim.php';
@@ -240,7 +246,7 @@ function page_head(string $title, bool $nav = true): void {
      . '<meta name="robots" content="noindex,nofollow"><title>' . (is_test_env() ? '[בדיקות] ' : '') . e($title) . ' – עלמא</title><link rel="icon" href="/app/assets/favicon.ico?v=' . asset_v('favicon.ico') . '" sizes="any"><link rel="icon" type="image/png" sizes="32x32" href="/app/assets/icon-32.png?v=' . asset_v('icon-32.png') . '"><link rel="icon" type="image/png" sizes="192x192" href="/app/assets/icon-192.png?v=' . asset_v('icon-192.png') . '"><link rel="apple-touch-icon" href="/app/assets/apple-touch-icon.png?v=' . asset_v('apple-touch-icon.png') . '"><link rel="manifest" href="/app/assets/manifest.json?v=' . asset_v('manifest.json') . '"><meta name="theme-color" content="#7ba23a"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="עלמא"><link rel="stylesheet" href="/app/assets/style.css?v=' . asset_v('style.css') . '"><script src="/app/assets/app.js?v=' . asset_v('app.js') . '" defer></script></head><body' . (is_test_env() ? ' class="envtest"' : '') . '>' . (is_test_env() ? '<div class="envbar">סביבת בדיקות · נתונים מומצאים · לא נשלחות הודעות אמיתיות · <a href="' . e(env_other_url()) . '">מעבר לאתר האמיתי</a></div>' : '');
   if ($nav && ($u = user())) {
     $cur = basename((string)($_SERVER['SCRIPT_NAME'] ?? ''));
-    $alias = ['print_admin.php' => 'print.php', 'print_teachers.php' => 'print.php', 'print_teacher.php' => 'print.php', 'print_dash.php' => 'print.php', 'print_log.php' => 'print.php', 'exports.php' => 'reports.php', 'student.php' => 'students.php', 'family.php' => 'collection.php', 'payer.php' => 'collection.php', 'collection_import.php' => 'collection.php', 'income_pending.php' => 'collection.php', 'payments_import.php' => 'collection.php', 'monthly.php' => 'collection.php', 'dashboard.php' => 'collection.php', 'charges.php' => 'collection.php', 'gad.php' => 'collection.php', 'nedarim_orders.php' => 'collection.php', 'income_import.php' => 'collection.php', 'registrations.php' => 'students.php', 'moe_sync.php' => 'students.php', 'phones_import.php' => 'students.php', 'oldsync.php' => 'import.php', 'rollover.php' => 'import.php', 'exports.php' => 'import.php'];
+    $alias = ['print_admin.php' => 'print.php', 'print_teachers.php' => 'print.php', 'print_teacher.php' => 'print.php', 'print_dash.php' => 'print.php', 'print_log.php' => 'print.php', 'print_approve.php' => 'print.php', 'print_job.php' => 'print.php', 'print_view.php' => 'print.php', 'exports.php' => 'reports.php', 'student.php' => 'students.php', 'family.php' => 'collection.php', 'payer.php' => 'collection.php', 'collection_import.php' => 'collection.php', 'income_pending.php' => 'collection.php', 'payments_import.php' => 'collection.php', 'monthly.php' => 'collection.php', 'dashboard.php' => 'collection.php', 'charges.php' => 'collection.php', 'gad.php' => 'collection.php', 'nedarim_orders.php' => 'collection.php', 'income_import.php' => 'collection.php', 'registrations.php' => 'students.php', 'moe_sync.php' => 'students.php', 'phones_import.php' => 'students.php', 'oldsync.php' => 'import.php', 'rollover.php' => 'import.php', 'exports.php' => 'import.php'];
     $on = $alias[$cur] ?? $cur;
     $ic = fn(string $d) => '<svg class="ni" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $d . '</svg>';
     $icons = [
@@ -270,9 +276,9 @@ function page_head(string $title, bool $nav = true): void {
       echo '<a href="' . $f . '"' . ($f === $on ? ' class="on"' : '') . ' title="' . e($l) . '">' . $ic($icons[$f]) . '<span>' . e($l) . '</span></a>';
     }
     if ($u['role'] === 'admin') {
-      $adm = ['import.php' => 'ייבוא', 'users.php' => 'משתמשים', 'audit.php' => 'יומן פעולות', 'archive.php' => 'ארכיון', 'geo.php' => 'ערים ורחובות', 'settings.php' => 'הגדרות', 'mail_office.php' => 'כתובת שולח', 'nedarim.php' => 'נדרים פלוס (הגדרות)', 'id_redact.php' => 'טשטוש תעודות זהות', 'release_notes.php' => 'מה חדש'];
+      $adm = ['import.php' => 'ייבוא', 'users.php' => 'משתמשים', 'audit.php' => 'יומן פעולות', 'archive.php' => 'ארכיון', 'geo.php' => 'ערים ורחובות', 'settings.php' => 'הגדרות', 'mail_office.php' => 'כתובת שולח', 'nedarim.php' => 'נדרים פלוס (הגדרות)', 'id_redact.php' => 'טשטוש תעודות זהות', 'ai_settings.php' => 'בינה מלאכותית', 'release_notes.php' => 'מה חדש'];
       $mnt = ['backups.php' => 'גיבויים', 'backup_log.php' => 'יומן גיבויים', 'health.php' => 'בדיקת מערכת'];
-      $bud = ['budget.php' => 'סיכום', 'budget_tx.php' => 'תנועות', 'budget_pay.php' => 'לתשלום', 'budget_suppliers.php' => 'ספקים', 'budget_plan.php' => 'תקציב מול ביצוע', 'budget_recon.php' => 'התאמת בנק', 'budget_cats.php' => 'קטגוריות וכללים'];
+      $bud = ['budget.php' => 'סיכום', 'budget_tx.php' => 'תנועות', 'budget_pay.php' => 'לתשלום', 'budget_suppliers.php' => 'ספקים', 'budget_plan.php' => 'תקציב מול ביצוע', 'budget_recon.php' => 'התאמת בנק', 'budget_collect.php' => 'גבייה מול בנק', 'budget_mail.php' => 'חשבוניות ממייל' . (($mn = mail_new_count()) ? ' (' . $mn . ')' : ''), 'budget_cash.php' => CASH_NAME, 'budget_cats.php' => 'קטגוריות וכללים'];
       foreach ([['תקציב', 'budget', $bud], ['ניהול', 'admin', $adm], ['תחזוקה', 'maint', $mnt]] as [$tt, $ik, $set]) {
         echo '<details class="menu' . (isset($set[$on]) ? ' on' : '') . '"><summary title="' . $tt . '">' . $ic($icons[$ik]) . '<span>' . $tt . '</span></summary><div class="dd">';
         foreach ($set as $f => $l) echo '<a href="' . $f . '"' . ($f === $on ? ' class="on"' : '') . '>' . e($l) . '</a>';
@@ -296,12 +302,12 @@ function app_version(): string {
   $f = PRIV . '/VERSION'; $v = is_file($f) ? trim((string)file_get_contents($f)) : '';
   return preg_match('/^\d+\.\d+\.\d+/', $v, $m) ? $m[0] : '';
 }
-function page_foot(): void { $v = app_version(); echo '</main>' . ($v !== '' && user() ? '<footer class="ver">' . (($u0 = user()) && $u0['role'] === 'admin' ? '<a href="release_notes.php" title="מה חדש">גרסה <bdi dir="ltr">' . e($v) . '</bdi></a>' : 'גרסה <bdi dir="ltr">' . e($v) . '</bdi>') . '</footer>' : '') . '</body></html>'; }
+function page_foot(): void { $v = app_version(); $au = user(); if ($au && in_array($au['role'], ASSISTANT_ROLES, true)) echo assistant_widget(); echo '</main>' . ($v !== '' && user() ? '<footer class="ver">' . (($u0 = user()) && $u0['role'] === 'admin' ? '<a href="release_notes.php" title="מה חדש">גרסה <bdi dir="ltr">' . e($v) . '</bdi></a>' : 'גרסה <bdi dir="ltr">' . e($v) . '</bdi>') . '</footer>' : '') . '</body></html>'; }
 
 const GRADES = ['ז', 'ח', 'ט', 'י', 'יא', 'יב'];
 const STATUS = ['active' => 'פעילה', 'left' => 'עזבה', 'pending' => 'ממתינה לאישור'];
 const ROLES = ['admin' => 'מנהלת מערכת', 'secretary' => 'מזכירות', 'finance' => 'גבייה (צפייה בלבד, בלי מסמכים וזהויות)', 'registrar' => 'רשמת (מאגר אחים בצפייה בלבד)', 'counselor' => 'יועצת (תלמידות בצפייה בלבד)', 'teacher' => 'מורה (הדפסה בלבד)', 'printer' => 'משתמשת הדפסה (מדפסות בלבד)'];
 /** תפקידים מוגבלים: הדפים היחידים שמותרים להם (בנוסף לאבטחה ויציאה). */
-const ROLE_PAGES = ['registrar' => ['leads.php'], 'counselor' => ['students.php', 'student.php'], 'teacher' => ['print.php'], 'printer' => ['print.php']];
+const ROLE_PAGES = ['registrar' => ['leads.php'], 'counselor' => ['students.php', 'student.php'], 'teacher' => ['print.php', 'print_job.php', 'print_view.php'], 'printer' => ['print.php', 'print_job.php', 'print_view.php']];
 /** דף הבית לפי תפקיד. */
 function home_page(?array $u = null): string { $u = $u ?? user(); return match ($u['role'] ?? '') { 'registrar' => 'leads.php', 'teacher', 'printer' => 'print.php', default => 'students.php' }; }

@@ -1392,3 +1392,29 @@
   if (!ok) return;
   b.hidden = false; b.addEventListener('click', function () { history.back(); });
 })();
+
+// קופת עלמא: הצגת שדות לפי מקור ההכנסה (שכר לימוד = בחירת תיק וחודש; אחר = שם)
+(function () {
+  var sel = document.getElementById('cashsrc'); if (!sel) return;
+  function upd() { var t = sel.value === 'tuition'; document.querySelectorAll('.cs-tuition').forEach(function (e) { e.hidden = !t; }); document.querySelectorAll('.cs-other').forEach(function (e) { e.hidden = t; }); }
+  sel.addEventListener('change', upd); upd();
+})();
+
+// העוזר החכם: חלון שיחה צף. הטקסט מוכנס כטקסט בלבד (בלי HTML), והקישורים רק לדפי האתר.
+(function () {
+  var root = document.getElementById('asst'); if (!root) return;
+  var fab = document.getElementById('asstfab'), box = document.getElementById('asstbox'), log = document.getElementById('asstlog'), form = document.getElementById('asstf'), inp = document.getElementById('asstq');
+  function open(on) { box.hidden = !on; fab.setAttribute('aria-expanded', on ? 'true' : 'false'); if (on) inp.focus(); }
+  fab.addEventListener('click', function () { open(box.hidden); });
+  document.getElementById('asstx').addEventListener('click', function () { open(false); fab.focus(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !box.hidden) { open(false); fab.focus(); } });
+  function add(cls, text) { var p = document.createElement('p'); p.className = cls; text.split('\n').forEach(function (line, i) { if (i) p.appendChild(document.createElement('br')); p.appendChild(document.createTextNode(line)); }); log.appendChild(p); log.scrollTop = log.scrollHeight; return p; }
+  form.addEventListener('submit', function (ev) {
+    ev.preventDefault(); var q = inp.value.trim(); if (!q) return; add('asst-u', q); inp.value = '';
+    var wait = add('asst-b mu', 'חושב…'); var fd = new FormData(); fd.append('q', q); fd.append('_t', root.getAttribute('data-t'));
+    fetch(root.getAttribute('data-url'), { method: 'POST', body: fd, credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (j) {
+      wait.remove(); add('asst-b', j.answer || 'לא הצלחתי לענות.');
+      if (j.links && j.links.length) { var d = document.createElement('p'); d.className = 'asst-l'; j.links.forEach(function (l) { if (!/^[a-z_]+\.php(\?[^\s]*)?$/.test(l.page)) return; var a = document.createElement('a'); a.className = 'btn sec'; a.href = l.page; a.textContent = l.label; d.appendChild(a); d.appendChild(document.createTextNode(' ')); }); log.appendChild(d); log.scrollTop = log.scrollHeight; }
+    }).catch(function () { wait.remove(); add('asst-b er', 'אירעה שגיאה. נסו שוב.'); });
+  });
+})();

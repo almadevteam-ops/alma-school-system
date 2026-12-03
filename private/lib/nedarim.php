@@ -250,6 +250,43 @@ function nedarim_create_bank(int $fid, array $d, string $by): array {
   return [true, $msg, $id];
 }
 
+// ---- צ'קים: רישום ההכנסה בנדרים פלוס והפקת קבלה (נדרים פלוס מפיקה דרך איזיקאונט; המערכת שלנו לא מפיקה קבלות בעצמה) ----
+const NEDARIM_RCPT_TYPES = ['400' => 'קבלה רגילה', '320' => 'חשבונית מס קבלה', '405' => 'קבלת תרומה'];
+function nedarim_rcpt_type(): string { $t = setting_get('ned_receipt_type', '400'); return isset(NEDARIM_RCPT_TYPES[$t]) ? $t : '400'; }
+function nedarim_has_chk(): bool { static $v = null; if ($v === null) { try { $v = (bool)db()->query("SHOW COLUMNS FROM payments LIKE 'ned_inc_id'")->fetch(); } catch (Throwable $t) { $v = false; } } return $v; }
+/** שולח תשלום בצ'ק לנדרים פלוס (הכנסה חיצונית מסוג צ'ק) ומבקש הפקת קבלה. אפשר לקרוא שוב אחרי כשלון: לא נוצרת הכנסה כפולה. מחזיר [הצלחה, הודעה]. */
+function nedarim_issue_receipt(int $pid, string $payerKey, string $by): array {
+  if (!nedarim_ready()) return [false, 'נדרים פלוס לא מחובר.'];
+  if (!nedarim_has_chk()) return [false, 'יש להריץ "עדכון מסד נתונים" (ניהול) לפני הפקת קבלות.'];
+  $pdo = db(); bulk_lock('nedrc' . $pid);
+  $q = $pdo->prepare('SELECT p.*, f.name fname FROM payments p JOIN families f ON f.id = p.family_id WHERE p.id = ?'); $q->execute([$pid]); $p = $q->fetch();
+  if (!$p) return [false, 'התשלום לא נמצא.'];
+  if ($p['voided_at'] !== null) return [false, 'התשלום בוטל.'];
+  if ($p['method'] !== 'check') return [false, 'קבלה בנדרים פלוס מופקת רק לתשלום בצ׳ק.'];
+  if ($p['ned_receipt_at'] !== null) return [true, 'הקבלה כבר הופקה.'];
+  $chk = preg_replace('/\D/', '', (string)$p['ref']);
+  if ($chk === '' || strlen($chk) > 20) return [false, 'חסר מספר צ׳ק (ספרות בלבד) בשדה "אסמכתא / מס׳ צ׳ק", לכן לא נשלח לנדרים פלוס.'];
+  $fid = (int)$p['family_id']; $inc = (int)$p['ned_inc_id'];
+  $set = function (string $err) use ($pdo, $pid): void { $pdo->prepare('UPDATE payments SET ned_err = ? WHERE id = ?')->execute([mb_substr($err, 0, 200), $pid]); };
+  if ($inc <= 0) {
+    $pp = nedarim_payers($fid); $pay = $pp[$payerKey] ?? ($pp ? reset($pp) : null);
+    $name = mb_substr($pay['name'] ?? (string)$p['fname'], 0, 50); $z = $pay ? preg_replace('/\D/', '', (string)$pay['id']) : '';
+    $prm = ['Type' => '2', 'Amount' => number_format((float)$p['amount'], 2, '.', ''), 'Date' => date('d/m/Y', strtotime((string)$p['paid_on'])), 'Currency' => '1', 'Groupe' => 'שכר לימוד', 'Avour' => 'תיק ' . $fid, 'Asmahta' => $chk, 'SpecialName' => $name, 'CheckDouble' => '1'];
+    if ($z !== '' && valid_il_id(str_pad($z, 9, '0', STR_PAD_LEFT))) $prm['Zeout'] = str_pad($z, 9, '0', STR_PAD_LEFT);
+    [$ok, $j, $m] = nedarim_call('SaveAchnasot', $prm, 'Manage3');
+    if ($ok && is_array($j) && ($j['Result'] ?? '') === 'Double') { $m = 'נדרים פלוס זיהתה צ׳ק דומה שכבר רשום אצלה, ולכן לא נרשם שוב. בדוק בנדרים פלוס שלא הופקה כבר קבלה.'; $ok = false; }
+    if (!$ok) { $set('נדרים פלוס: ' . $m); return [false, 'לא נשלח לנדרים פלוס: ' . $m]; }
+    $inc = (int)($j['ID'] ?? 0);
+    if ($inc <= 0) { $set('לא התקבל מזהה הכנסה'); return [false, 'נדרים פלוס לא החזירה מזהה הכנסה, לא הופקה קבלה.']; }
+    $pdo->prepare('UPDATE payments SET ned_inc_id = ?, ned_err = \'\' WHERE id = ?')->execute([$inc, $pid]);
+  }
+  [$ok, $j, $m] = nedarim_call('CreateInvoice', ['ID' => (string)$inc, 'Type' => 'Achnasot', 'TamalType' => nedarim_rcpt_type()], 'Tamal3', true);
+  if (!$ok) { $set('הקבלה לא הופקה: ' . $m); return [false, 'הצ׳ק נרשם בנדרים פלוס אך הקבלה לא הופקה: ' . $m . ' אפשר ללחוץ שוב על "הפקת קבלה".']; }
+  $pdo->prepare('UPDATE payments SET ned_receipt_at = ?, ned_err = \'\' WHERE id = ?')->execute([now(), $pid]);
+  audit('nedarim_receipt', 'family', (string)$fid, 'קבלה לצ׳ק ' . number_format((float)$p['amount'], 2, '.', '') . ' (' . NEDARIM_RCPT_TYPES[nedarim_rcpt_type()] . ')');
+  return [true, 'הצ׳ק נשלח לנדרים פלוס והקבלה הופקה (איזיקאונט שולחת אותה להורה במייל, לפי הגדרות נדרים פלוס).'];
+}
+
 // ---- הקמת הוראת קבע באשראי דרך האייפרם (פרטי הכרטיס מוקלדים רק אצל נדרים פלוס) ----
 const NEDARIM_IFRAME = 'https://www.matara.pro/nedarimplus/iframe/';
 const NEDARIM_WEBHOOK_IPS = ['18.196.146.117', '18.194.219.73'];

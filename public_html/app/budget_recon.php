@@ -60,7 +60,10 @@ $nd = budget_nodoc_ready(); $autoN = $nd ? (int)$pdo->query('SELECT COUNT(*) FRO
 $autos = !$nd ? [] : $pdo->query('SELECT id, tx_date, name, descr, category, amount FROM budget_tx WHERE doc_auto = 1 AND doc_na = 1 ORDER BY tx_date DESC, id DESC LIMIT 60')->fetchAll();
 $learned = !$nd ? [] : $pdo->query('SELECT id, kw FROM budget_nodoc_rules ORDER BY kw')->fetchAll();
 $limit = 300;
-$miss = $pdo->query("SELECT t.* FROM budget_tx t WHERE t.is_income = 0 AND t.doc_na = 0 AND t.has_invoice = 0 AND t.has_receipt = 0 AND t.payable_id IS NULL AND NOT EXISTS (SELECT 1 FROM budget_docs d WHERE d.tx_id = t.id) ORDER BY t.tx_date DESC, t.id DESC LIMIT $limit")->fetchAll();
+$rm = (string)($_GET['m'] ?? ''); if (!preg_match('/^\d{4}-\d{2}$/', $rm)) $rm = '';
+$missBase = "t.is_income = 0 AND t.doc_na = 0 AND t.has_invoice = 0 AND t.has_receipt = 0 AND t.payable_id IS NULL AND NOT EXISTS (SELECT 1 FROM budget_docs d WHERE d.tx_id = t.id)";
+$byMonth = $pdo->query("SELECT DATE_FORMAT(t.tx_date,'%Y-%m') k, COUNT(*) n, SUM(t.amount) s FROM budget_tx t WHERE $missBase GROUP BY k ORDER BY k DESC")->fetchAll();
+$miss = $pdo->prepare("SELECT t.* FROM budget_tx t WHERE $missBase" . ($rm !== '' ? " AND DATE_FORMAT(t.tx_date,'%Y-%m') = ?" : '') . " ORDER BY t.tx_date DESC, t.id DESC LIMIT $limit"); $miss->execute($rm !== '' ? [$rm] : []); $miss = $miss->fetchAll();
 $missN = (int)$pdo->query("SELECT COUNT(*) FROM budget_tx t WHERE t.is_income = 0 AND t.doc_na = 0 AND t.has_invoice = 0 AND t.has_receipt = 0 AND t.payable_id IS NULL AND NOT EXISTS (SELECT 1 FROM budget_docs d WHERE d.tx_id = t.id)")->fetchColumn();
 $missSum = (float)$pdo->query("SELECT COALESCE(SUM(t.amount),0) FROM budget_tx t WHERE t.is_income = 0 AND t.doc_na = 0 AND t.has_invoice = 0 AND t.has_receipt = 0 AND t.payable_id IS NULL AND NOT EXISTS (SELECT 1 FROM budget_docs d WHERE d.tx_id = t.id)")->fetchColumn();
 $pays = $pdo->query("SELECT * FROM budget_payables WHERE status = 'open' ORDER BY COALESCE(inv_date, DATE(created_at)), id")->fetchAll();
@@ -129,9 +132,12 @@ page_head('תקציב – התאמת בנק');
 
 <div class="card"><h2>ב. הוצאות בלי חשבונית או קבלה <span class="mu">(<?= $missN ?><?= $missN > $limit ? ', מוצגות ' . $limit . ' האחרונות' : '' ?>)</span></h2>
 <p class="mu">אפשר לצרף חשבונית, לסמן שהיא קיימת (נשמרת במקום אחר), או לסמן שאין צורך במסמך (למשל עמלת בנק).</p>
-<?php if (!$miss): ?><p class="ok">לכל ההוצאות יש מסמך. כל הכבוד!</p><?php else: ?>
+<?php if ($byMonth): ?><p class="subnav np"><a class="btn<?= $rm === '' ? '' : ' sec' ?>" href="budget_recon.php">כל החודשים (<?= $missN ?>)</a> <?php foreach ($byMonth as $bm) echo '<a class="btn' . ($rm === $bm['k'] ? '' : ' sec') . '" href="budget_recon.php?m=' . e($bm['k']) . '">' . e(budget_month_label($bm['k'])) . ' (' . (int)$bm['n'] . ')</a> '; ?></p><?php endif; ?>
+<?php if (!$miss): ?><p class="ok">לכל ההוצאות יש מסמך. כל הכבוד!</p><?php else: $lastMk = ''; ?>
 <div class="sc stk"><table><tr><th>תאריך</th><th>שם</th><th>קטגוריה</th><th>סכום</th><th>פעולה</th></tr>
-<?php foreach ($miss as $t): ?>
+<?php foreach ($miss as $t): $mk = substr($t['tx_date'], 0, 7); if ($mk !== $lastMk): $lastMk = $mk; $bmm = null; foreach ($byMonth as $x) if ($x['k'] === $mk) $bmm = $x; ?>
+<tr class="mhd"><td colspan="5"><b><?= e(budget_month_label($mk)) ?></b> · <?= (int)($bmm['n'] ?? 0) ?> תנועות · <?= e(budget_money0($bmm['s'] ?? 0)) ?></td></tr>
+<?php endif; ?>
 <tr><td><?= e(date('d/m/Y', strtotime($t['tx_date']))) ?></td><td><?= e($t['name']) ?></td><td><?= $t['category'] === '' ? '<span class="mu">לא משויך</span>' : e($t['category']) ?></td><td class="n"><?= e(budget_money((float)$t['amount'])) ?></td>
 <td><form method="post" enctype="multipart/form-data" class="inl"><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$t['id'] ?>"><input type="hidden" name="act" value="up"><input type="file" name="file" accept="application/pdf,image/*" required aria-label="קובץ חשבונית"><button class="sec">צירוף</button></form>
 <form method="post" class="inl"><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$t['id'] ?>"><button class="sec" name="act" value="has">החשבונית קיימת</button> <button class="sec" name="act" value="na">לא נדרש מסמך</button> <button class="sec" name="act" value="nal" title="ויסמן אוטומטית תנועות בשם הזה בעתיד">לא נדרש, זכור לעתיד</button></form></td></tr>

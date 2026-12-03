@@ -7,7 +7,7 @@ const PRINT_MAX_PAGES = 200;
 const PRINT_MAX_COPIES = 50;
 const PRINT_MAX_QUEUED = 10;
 const PRINT_ROLES = ['admin', 'secretary', 'teacher', 'printer'];
-const PRINT_STATUS = ['queued' => 'ממתינה', 'printing' => 'מודפסת עכשיו', 'done' => 'הודפסה', 'failed' => 'נכשלה', 'cancelled' => 'בוטלה'];
+const PRINT_STATUS = ['pending' => 'ממתינה לאישור מזכירה', 'rejected' => 'לא אושרה', 'queued' => 'ממתינה', 'printing' => 'מודפסת עכשיו', 'done' => 'הודפסה', 'failed' => 'נכשלה', 'cancelled' => 'בוטלה'];
 const PRINT_STUCK_MIN = 15;
 
 function print_ready(): bool {
@@ -21,7 +21,7 @@ function print_quota_of(int $uid): int {
 }
 /** עמודים (כולל עותקים) שנוצלו החודש, בלי עבודות שנכשלו או בוטלו. */
 function print_used(int $uid): int {
-  $q = db()->prepare("SELECT COALESCE(SUM(pages * copies), 0) FROM print_jobs WHERE user_id = ? AND created_at >= ? AND status IN ('queued','printing','done')");
+  $q = db()->prepare("SELECT COALESCE(SUM(pages * copies), 0) FROM print_jobs WHERE user_id = ? AND created_at >= ? AND status IN ('pending','queued','printing','done')");
   $q->execute([$uid, date('Y-m-01 00:00:00')]); return (int)$q->fetchColumn();
 }
 function print_agent_age(): ?int { $t = (int)setting_get('print_agent_seen', '0'); return $t > 0 ? time() - $t : null; }
@@ -63,7 +63,7 @@ function print_submit(array $f, int $uid, int $copies, bool $duplex, string $pap
   if ($pages > PRINT_MAX_PAGES) return [0, 'הקובץ ארוך מדי (עד ' . PRINT_MAX_PAGES . ' עמודים).'];
   $copies = max(1, min(PRINT_MAX_COPIES, $copies)); $paper = in_array($paper, ['A4', 'A3'], true) ? $paper : 'A4';
   if (!bulk_lock('print_u' . $uid)) return [0, 'ההדפסה הקודמת עדיין נשמרת. נסו שוב בעוד רגע.'];
-  $q = db()->prepare("SELECT COUNT(*) FROM print_jobs WHERE user_id = ? AND status IN ('queued','printing')"); $q->execute([$uid]);
+  $q = db()->prepare("SELECT COUNT(*) FROM print_jobs WHERE user_id = ? AND status IN ('pending','queued','printing')"); $q->execute([$uid]);
   if ((int)$q->fetchColumn() >= PRINT_MAX_QUEUED) return [0, 'יש כבר ' . PRINT_MAX_QUEUED . ' הדפסות שממתינות. נא להמתין שיודפסו.'];
   $need = $pages * $copies; $quota = print_quota_of($uid); $used = print_used($uid);
   if ($used + $need > $quota) return [0, 'חריגה ממכסת העמודים החודשית: נוצלו ' . $used . ' מתוך ' . $quota . ', וההדפסה הזו דורשת עוד ' . $need . ' (עמודים כפול עותקים). אפשר לבקש מהמנהלת להגדיל את המכסה.'];
@@ -71,9 +71,10 @@ function print_submit(array $f, int $uid, int $copies, bool $duplex, string $pap
   if (file_put_contents($path, enc_bytes($plain, 'print:' . $stored), LOCK_EX) === false) return [0, 'שמירת הקובץ נכשלה.'];
   @chmod($path, 0600);
   $st = print_station_for($uid, $by, $stationId);
+  $status = ($by === null || $by === $uid) && print_needs_approval($uid) ? 'pending' : 'queued';   // מזכירה ששולחת בשם מורה: מאושר מראש
   try {
     db()->prepare('INSERT INTO print_jobs (station_id, user_id, by_user_id, orig_name, stored, size, pages, copies, duplex, paper, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
-      ->execute([$st ? (int)$st['id'] : null, $uid, ($by !== null && $by !== $uid) ? $by : null, clean_name((string)$f['name']), $stored, $size, $pages, $copies, $duplex ? 1 : 0, $paper, 'queued', now()]);
+      ->execute([$st ? (int)$st['id'] : null, $uid, ($by !== null && $by !== $uid) ? $by : null, clean_name((string)$f['name']), $stored, $size, $pages, $copies, $duplex ? 1 : 0, $paper, $status, now()]);
   } catch (Throwable $t) { @unlink($path); throw $t; }
   return [(int)db()->lastInsertId(), ''];
 }
@@ -85,9 +86,9 @@ function print_read_file(string $stored): ?string {
 }
 /** ביטול עבודה שממתינה (ע"י מי שיצרה אותה, או מנהלת). */
 function print_cancel(int $id, ?int $onlyUid): bool {
-  $q = db()->prepare("SELECT * FROM print_jobs WHERE id = ? AND status = 'queued'" . ($onlyUid !== null ? ' AND user_id = ?' : '')); $q->execute($onlyUid !== null ? [$id, $onlyUid] : [$id]); $j = $q->fetch();
+  $q = db()->prepare("SELECT * FROM print_jobs WHERE id = ? AND status IN ('queued','pending')" . ($onlyUid !== null ? ' AND user_id = ?' : '')); $q->execute($onlyUid !== null ? [$id, $onlyUid] : [$id]); $j = $q->fetch();
   if (!$j) return false;
-  $u = db()->prepare("UPDATE print_jobs SET status = 'cancelled', finished_at = ? WHERE id = ? AND status = 'queued'"); $u->execute([now(), $id]);
+  $u = db()->prepare("UPDATE print_jobs SET status = 'cancelled', finished_at = ? WHERE id = ? AND status IN ('queued','pending')"); $u->execute([now(), $id]);
   if ($u->rowCount() < 1) return false;
   print_drop_file((string)$j['stored']); return true;
 }
@@ -101,6 +102,58 @@ function print_housekeeping(): void {
   foreach ($o->fetchAll() as $j) {
     db()->prepare("UPDATE print_jobs SET status = 'failed', error = ?, finished_at = ? WHERE id = ? AND status = 'queued'")->execute(['לא נאספה להדפסה תוך 3 ימים (תחנת ההדפסה לא הייתה מחוברת).', now(), (int)$j['id']]); print_drop_file((string)$j['stored']);
   }
+  // הדפסות שלא אושרו תוך 7 ימים נסגרות; קבצים של הדפסות שהסתיימו נמחקים אחרי תקופת השמירה להדפסה חוזרת
+  if (print_has_approval()) {
+    $p = db()->prepare("SELECT id, stored FROM print_jobs WHERE status = 'pending' AND created_at < ?"); $p->execute([date('Y-m-d H:i:s', time() - 7 * 86400)]);
+    foreach ($p->fetchAll() as $j) { db()->prepare("UPDATE print_jobs SET status = 'rejected', reject_note = ?, finished_at = ? WHERE id = ? AND status = 'pending'")->execute(['לא אושרה תוך 7 ימים', now(), (int)$j['id']]); print_drop_file((string)$j['stored']); }
+  }
+  $k = db()->prepare("SELECT id, stored FROM print_jobs WHERE status IN ('done','failed') AND stored <> '' AND finished_at < ? LIMIT 200"); $k->execute([date('Y-m-d H:i:s', time() - print_keep_days() * 86400)]);
+  foreach ($k->fetchAll() as $j) { print_drop_file((string)$j['stored']); db()->prepare("UPDATE print_jobs SET stored = '' WHERE id = ?")->execute([(int)$j['id']]); }
+}
+/** כמה ימים נשמר קובץ שהודפס, כדי לאפשר הדפסה חוזרת (0 = נמחק מיד אחרי ההדפסה). */
+function print_keep_days(): int { return max(0, min(365, (int)setting_get('print_keep_days', '30'))); }
+function print_has_approval(): bool { static $v = null; if ($v === null) { try { $v = (bool)db()->query("SHOW COLUMNS FROM users LIKE 'print_approval'")->fetch(); } catch (Throwable $t) { $v = false; } } return $v; }
+/** האם ההדפסות של המשתמשת עוברות לאישור מזכירה. */
+function print_needs_approval(int $uid): bool {
+  if (!print_has_approval()) return false;
+  $q = db()->prepare('SELECT print_approval FROM users WHERE id = ?'); $q->execute([$uid]); return (int)$q->fetchColumn() === 1;
+}
+function print_pending_count(): int { if (!print_has_approval()) return 0; try { return (int)db()->query("SELECT COUNT(*) FROM print_jobs WHERE status = 'pending'")->fetchColumn(); } catch (Throwable $t) { return 0; } }
+/** יש קובץ שמור להדפסה חוזרת? */
+function print_job_has_file(array $j): bool { $s = (string)($j['stored'] ?? ''); return preg_match('/^[0-9a-f]{32}$/', $s) === 1 && is_file(PRIV . '/storage/' . $s . '.bin'); }
+/** אישור עבודה שממתינה. */
+function print_approve(int $id, int $by): bool {
+  $q = db()->prepare("SELECT stored FROM print_jobs WHERE id = ? AND status = 'pending'"); $q->execute([$id]); $j = $q->fetch(); if (!$j || !print_job_has_file($j)) return false;
+  $u = db()->prepare("UPDATE print_jobs SET status = 'queued', approved_by = ?, approved_at = ? WHERE id = ? AND status = 'pending'"); $u->execute([$by, now(), $id]); return $u->rowCount() > 0;
+}
+/** דחיית עבודה שממתינה (הקובץ נמחק). */
+function print_reject(int $id, int $by, string $note): bool {
+  $q = db()->prepare("SELECT stored FROM print_jobs WHERE id = ? AND status = 'pending'"); $q->execute([$id]); $j = $q->fetch(); if (!$j) return false;
+  $u = db()->prepare("UPDATE print_jobs SET status = 'rejected', approved_by = ?, approved_at = ?, reject_note = ?, finished_at = ? WHERE id = ? AND status = 'pending'"); $u->execute([$by, now(), mb_substr(trim($note), 0, 200), now(), $id]);
+  if ($u->rowCount() < 1) return false; print_drop_file((string)$j['stored']); return true;
+}
+/** הדפסה חוזרת של עבודה קודמת מתוך הקובץ השמור. מנהלת/מזכירה: לכל משתמשת; אחרת רק על עבודה של $by עצמה. מחזיר [id, הודעה]. */
+function print_reprint(int $jobId, int $by, bool $manager, int $copies = 0): array {
+  $q = db()->prepare('SELECT * FROM print_jobs WHERE id = ?'); $q->execute([$jobId]); $j = $q->fetch();
+  if (!$j || (!$manager && (int)$j['user_id'] !== $by)) return [0, 'ההדפסה לא נמצאה.'];
+  if (!in_array($j['status'], ['done', 'failed'], true)) return [0, 'אפשר להדפיס שוב רק הדפסה שהסתיימה.'];
+  $plain = print_read_file((string)$j['stored']); if ($plain === null) return [0, 'הקובץ כבר לא שמור בשרת (נשמר ' . print_keep_days() . ' ימים). יש להעלות אותו מחדש.'];
+  $uid = (int)$j['user_id']; $copies = $copies > 0 ? max(1, min(PRINT_MAX_COPIES, $copies)) : (int)$j['copies']; $pages = (int)$j['pages'];
+  if (!bulk_lock('print_u' . $uid)) return [0, 'ההדפסה הקודמת עדיין נשמרת. נסו שוב בעוד רגע.'];
+  $c = db()->prepare("SELECT COUNT(*) FROM print_jobs WHERE user_id = ? AND status IN ('pending','queued','printing')"); $c->execute([$uid]);
+  if ((int)$c->fetchColumn() >= PRINT_MAX_QUEUED) return [0, 'יש כבר ' . PRINT_MAX_QUEUED . ' הדפסות שממתינות. נא להמתין שיודפסו.'];
+  $quota = print_quota_of($uid); $used = print_used($uid);
+  if ($used + $pages * $copies > $quota) return [0, 'חריגה ממכסת העמודים החודשית: נוצלו ' . $used . ' מתוך ' . $quota . ', וההדפסה החוזרת דורשת עוד ' . ($pages * $copies) . '.'];
+  $stored = bin2hex(random_bytes(16)); $path = PRIV . '/storage/' . $stored . '.bin';
+  if (file_put_contents($path, enc_bytes($plain, 'print:' . $stored), LOCK_EX) === false) return [0, 'שמירת הקובץ נכשלה.'];
+  @chmod($path, 0600);
+  $st = print_station_for($uid, $by, $j['station_id'] !== null ? (int)$j['station_id'] : null);
+  $status = !$manager && print_needs_approval($uid) ? 'pending' : 'queued';
+  try {
+    db()->prepare('INSERT INTO print_jobs (station_id, user_id, by_user_id, orig_name, stored, size, pages, copies, duplex, paper, status, created_at, reprint_of) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      ->execute([$st ? (int)$st['id'] : null, $uid, $by !== $uid ? $by : null, (string)$j['orig_name'], $stored, (int)$j['size'], $pages, $copies, (int)$j['duplex'], (string)$j['paper'], $status, now(), $jobId]);
+  } catch (Throwable $t) { @unlink($path); throw $t; }
+  return [(int)db()->lastInsertId(), $status === 'pending' ? 'נשלח לאישור מזכירה.' : 'נשלח להדפסה חוזרת.'];
 }
 
 /** האם המשתמשת רשאית לנהל תחנות, מדפסות ומכסות: מנהלת תמיד; מזכירה כל עוד המנהלת לא כיבתה את ההרשאה. */
@@ -108,7 +161,8 @@ function print_can_manage(?array $u = null): bool { $u = $u ?? user(); if (!$u) 
 /** לשוניות אזור "הדפסות": שליחה, כרטיסי מורות ודשבורדים (מנהלת ומזכירות), וניהול (מנהלת בלבד). */
 function print_tabs(string $cur): void {
   $u = user(); if (!$u || !in_array($u['role'], ['admin', 'secretary'], true)) return;
-  $tabs = ['print.php' => 'שליחה להדפסה', 'print_teachers.php' => 'כרטיסי מורות', 'print_dash.php' => 'דשבורדים חודשיים', 'print_log.php' => 'כל ההדפסות'];
+  $pc = print_pending_count();
+  $tabs = ['print.php' => 'שליחה להדפסה', 'print_approve.php' => 'אישורים' . ($pc ? ' (' . $pc . ')' : ''), 'print_teachers.php' => 'כרטיסי מורות', 'print_dash.php' => 'דשבורדים חודשיים', 'print_log.php' => 'כל ההדפסות'];
   if (print_can_manage($u)) $tabs['print_admin.php'] = 'מדפסת, מכסות ויומן';
   if (print_can_add_users($u)) $tabs['print_users.php'] = 'משתמשות הדפסה';
   echo '<nav class="prtabs" aria-label="הדפסות">';
@@ -158,13 +212,15 @@ function print_dash_panel(array $t, string $ym, bool $link = true): void {
   echo print_days_svg($s['days'], $ym) . '</div>';
 }
 /** טבלת הדפסות של משתמשת (כרטיס מורה). */
-function print_jobs_table(array $jobs, bool $cancel = true): void {
+function print_jobs_table(array $jobs, bool $cancel = true, bool $reprint = true): void {
   if (!$jobs) { echo '<p class="mu">אין הדפסות בחודש זה.</p>'; return; }
   echo '<table class="prt"><tr><th>קובץ</th><th>עמודים</th><th>עותקים</th><th>נשלח</th><th>מצב</th><th></th></tr>';
   foreach ($jobs as $j) {
     echo '<tr><td data-l="קובץ">' . e($j['orig_name']) . (!empty($j['by_name']) ? ' <span class="mu">(נשלח ע"י ' . e($j['by_name']) . ')</span>' : '') . '</td><td data-l="עמודים">' . (int)$j['pages'] . '</td><td data-l="עותקים">' . (int)$j['copies'] . ($j['duplex'] ? ' · דו־צדדי' : '') . ' · ' . e($j['paper']) . '</td>'
       . '<td data-l="נשלח">' . e(date('d/m H:i', strtotime($j['created_at']))) . '</td><td data-l="מצב"><span class="pill pj-' . e($j['status']) . '">' . e(PRINT_STATUS[$j['status']] ?? $j['status']) . '</span>' . ($j['error'] !== '' ? ' <span class="er">' . e($j['error']) . '</span>' : '') . '</td><td>';
-    if ($cancel && $j['status'] === 'queued') echo '<form method="post" class="inl">' . csrf_field() . '<input type="hidden" name="act" value="cancel"><input type="hidden" name="id" value="' . (int)$j['id'] . '"><button class="sec">ביטול</button></form>';
+    if (print_job_has_file($j)) echo '<a class="btn sec" target="_blank" rel="noopener noreferrer" href="print_view.php?id=' . (int)$j['id'] . '">צפייה</a> ';
+    if ($reprint && in_array($j['status'], ['done', 'failed'], true) && print_job_has_file($j)) echo print_reprint_form((int)$j['id']);
+    if ($cancel && in_array($j['status'], ['queued', 'pending'], true)) echo '<form method="post" class="inl">' . csrf_field() . '<input type="hidden" name="act" value="cancel"><input type="hidden" name="id" value="' . (int)$j['id'] . '"><button class="sec">ביטול</button></form>';
     echo '</td></tr>';
   }
   echo '</table>';
@@ -209,4 +265,10 @@ function print_station_note(?array $s): void {
   if (!$s) { echo '<p class="aptn">עוד לא הוגדרה תחנת הדפסה. המנהלת מוסיפה תחנה בדף "מדפסת, מכסות ויומן".</p>'; return; }
   if (!print_station_ok($s)) echo '<p class="aptn">תחנת ההדפסה "' . e($s['name']) . '" לא מחוברת כרגע. אפשר לשלוח, וההדפסה תתבצע ברגע שהיא תתחבר.</p>';
   else echo '<p class="mu">מדפיסה בתחנה: ' . e($s['name']) . '.</p>';
+}
+
+/** טופס "הדפסה חוזרת" קטן בשורה של עבודה (נשלח ל-print_job.php וחוזר לעמוד הנוכחי). */
+function print_reprint_form(int $id): string {
+  $back = basename((string)parse_url((string)($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH)); $qs = (string)parse_url((string)($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_QUERY);
+  return '<form method="post" action="print_job.php" class="inl">' . csrf_field() . once_field('reprint' . $id) . '<input type="hidden" name="act" value="reprint"><input type="hidden" name="id" value="' . $id . '"><input type="hidden" name="back" value="' . e($back . ($qs !== '' ? '?' . $qs : '')) . '"><button class="sec" data-confirm="לשלוח שוב להדפסה?">הדפסה חוזרת</button></form>';
 }

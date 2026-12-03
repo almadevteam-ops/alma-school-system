@@ -21,6 +21,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $v = trim((string)($_POST['quota'] ?? ''));
     db()->prepare('UPDATE users SET print_quota = ? WHERE id = ?')->execute([$v === '' ? null : max(0, min(100000, (int)$v)), $tid]);
     audit('print_quota', 'print', (string)$tid, $t['display_name'] . ': ' . ($v === '' ? 'ברירת מחדל' : (int)$v)); $msg = $v === '' ? 'המכסה חזרה לברירת המחדל.' : 'המכסה נשמרה.';
+  } elseif ($act === 'approval' && print_can_manage($u) && print_has_approval()) {
+    $on = isset($_POST['on']) ? 1 : 0; db()->prepare('UPDATE users SET print_approval = ? WHERE id = ?')->execute([$on, $tid]);
+    audit('print_approval', 'print', (string)$tid, $t['display_name'] . ': ' . ($on ? 'ההדפסות עוברות לאישור מזכירה' : 'הדפסה אוטומטית')); $msg = $on ? 'מעכשיו ההדפסות של ' . $t['display_name'] . ' ימתינו לאישור מזכירה.' : 'מעכשיו ההדפסות של ' . $t['display_name'] . ' יודפסו אוטומטית.';
   } elseif ($act === 'cancel') {
     if (print_cancel((int)($_POST['id'] ?? 0), $tid)) { audit('print_cancel', 'print', (string)(int)$_POST['id'], 'מכרטיס ' . $t['display_name']); $msg = 'ההדפסה בוטלה.'; } else $err = 'אי אפשר לבטל: ההדפסה כבר התחילה או הסתיימה.';
   }
@@ -44,6 +47,8 @@ page_head('כרטיס מורה: ' . $t['display_name']);
     <label>מכסה חודשית אישית (עמודים)<input type="number" name="quota" min="0" max="100000" value="<?= db()->query('SELECT print_quota FROM users WHERE id = ' . $tid)->fetchColumn() ?? '' ?>" placeholder="<?= print_default_quota() ?>"></label>
     <button class="sec">שמירת מכסה</button> <span class="mu">ריק = ברירת המחדל (<?= print_default_quota() ?>). המורה עצמה לא יכולה לשנות את המכסה.</span></form>
 </div>
+<?php if (print_has_approval() && print_can_manage($u)): ?><form method="post" class="card bar"><?= csrf_field() ?><input type="hidden" name="act" value="approval"><input type="hidden" name="id" value="<?= $tid ?>">
+  <label class="chk"><input type="checkbox" name="on" value="1"<?= print_needs_approval($tid) ? ' checked' : '' ?>> ההדפסות של <?= e($t['display_name']) ?> עוברות לאישור מזכירה לפני שהן מודפסות</label> <button class="sec">שמירה</button> <span class="mu">לא מסומן = מודפס אוטומטית. הדפסה ששולחת מזכירה בשם המורה מאושרת מראש.</span></form><?php endif; ?>
 <form method="post" enctype="multipart/form-data" class="card prf"><?= csrf_field() ?><?= once_field('print') ?><input type="hidden" name="act" value="send"><input type="hidden" name="id" value="<?= $tid ?>">
   <h3 class="wide">הדפסה בשם <?= e($t['display_name']) ?></h3>
   <label class="wide">קובץ PDF להדפסה (עד 20MB)<input type="file" name="pdf" required accept="application/pdf,.pdf"></label>
