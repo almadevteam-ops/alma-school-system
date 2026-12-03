@@ -34,6 +34,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ((string)$d['stored'] === '') redirect('budget_mail.php?msg=' . rawurlencode('✗ אין קובץ מצורף למסמך הזה (רק קישור). יש לפתוח את הקישור, להוריד ולהעלות ידנית בתנועה, ואז למחוק מכאן.'));
     mail_attach($d, $tx, $who . ' (ממייל)');
     audit('mail_assign', 'budget', (string)$tx, $d['orig_name'] . ' · ' . $d['from_name']); redirect('budget_mail.php?msg=' . rawurlencode('החשבונית שויכה לתנועה "' . $tr['name'] . '".'));
+  } elseif ($act === 'paid' || $act === 'unpaid') {   // שולם: עובר להוצאות. לא שולם: עובר לחלונית "לתשלום"
+    $q = $pdo->prepare("SELECT * FROM mail_docs WHERE id = ? AND status IN ('new','check')"); $q->execute([$id]); $d = $q->fetch();
+    $sup = mb_substr(trim((string)($_POST['supplier'] ?? '')), 0, 150); $am = budget_amount((string)($_POST['total'] ?? '')); $am = $am === null ? 0.0 : abs($am); $cat = (string)($_POST['category'] ?? ''); $dt = budget_date((string)($_POST['inv_date'] ?? ''));
+    if (!$d || (string)$d['stored'] === '') redirect('budget_mail.php?msg=' . rawurlencode('✗ אין קובץ מצורף למסמך הזה (רק קישור). יש לפתוח את הקישור, להוריד ולהוסיף ידנית בדף "לתשלום", ואז למחוק מכאן.'));
+    if ($sup === '' || $am <= 0) redirect('budget_mail.php?msg=' . rawurlencode('✗ יש למלא שם ספק וסכום.') . '#d' . $id);
+    if (!in_array($cat, budget_cats(), true)) redirect('budget_mail.php?msg=' . rawurlencode('✗ יש לבחור קטגוריה.') . '#d' . $id);
+    $pid = bpay_add(['supplier' => $sup, 'biz_id' => '', 'bank' => '', 'branch' => '', 'account' => '', 'ref' => '', 'inv_date' => $dt ?: substr((string)$d['msg_date'], 0, 10), 'due_date' => '', 'descr' => mb_substr((string)$d['subject'], 0, 300), 'category' => $cat, 'unit' => '', 'total' => $am], $who);
+    $pdo->prepare("INSERT INTO budget_docs (tx_id, payable_id, kind, orig_name, stored, mime, size, created_by, created_at) VALUES (NULL,?,'inv',?,?,?,?,?,?)")->execute([$pid, $d['orig_name'], $d['stored'], $d['mime'], (int)$d['size'], mb_substr($who . ' (ממייל)', 0, 100), now()]);
+    $pdo->prepare("UPDATE mail_docs SET status = 'assigned', handled_by = ?, handled_at = ? WHERE id = ?")->execute([$who, now(), $id]);
+    audit('budget_pay_add', 'budget', (string)$pid, $sup . ' ' . $am . ' (ממייל)'); $m2 = 'החשבונית נוספה לחלונית "לתשלום".';
+    if ($act === 'paid') { [$mm, $moved] = bpay_pay($pid, $am, $who); $m2 = $moved ? 'נרשמה כשולמה והועברה לרשימת ההוצאות (תנועות).' : $mm; }
+    try { bdrive_after(); } catch (Throwable $t2) {}
+    redirect('budget_mail.php?msg=' . rawurlencode($m2));
   } elseif ($act === 'delete') {
     $q = $pdo->prepare("SELECT stored FROM mail_docs WHERE id = ? AND status IN ('new','check')"); $q->execute([$id]); $d = $q->fetch();
     if ($d) { if ((string)$d['stored'] !== '') @unlink(bdoc_dir() . '/' . basename((string)$d['stored'])); $pdo->prepare("UPDATE mail_docs SET status = 'ignored', stored = '', handled_by = ?, handled_at = ? WHERE id = ?")->execute([$who, now(), $id]); audit('mail_ignore', 'budget', (string)$id, 'נמחק'); }
@@ -47,18 +60,27 @@ if ($sq !== '') { $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\
 $all = $pdo->query("SELECT d.*, a.label acct FROM mail_docs d LEFT JOIN mail_accounts a ON a.id = d.account_id WHERE d.status IN ('new','check') ORDER BY d.msg_date DESC, d.id DESC LIMIT 200")->fetchAll();
 $docs = array_values(array_filter($all, fn($x) => $x['status'] === 'new')); $chk = array_values(array_filter($all, fn($x) => $x['status'] === 'check')); $rl = mail_rules();
 $tot = ['x' => array_sum(array_column($accts, 'skip_excl')), 'o' => array_sum(array_column($accts, 'skip_other')), 'a' => array_sum(array_column($accts, 'auto_n'))];
-$card = function (array $d) use ($sq, $search): void { $cand = $sq !== '' ? $search : mail_suggest($d); ?>
-  <div class="card mdoc"><div class="mh"><b><?= e($d['from_name'] ?: $d['from_email']) ?></b> <span class="mu"><?= e(date('d/m/Y', strtotime((string)$d['msg_date']))) ?> · <?= e($d['acct'] ?? '') ?></span></div>
+$cats = budget_cats();
+$card = function (array $d) use ($sq, $search, $cats): void { $cand = $sq !== '' ? $search : mail_suggest($d); ?>
+  <div class="card mdoc" id="m<?= (int)$d['id'] ?>"><div class="mh"><b><?= e($d['from_name'] ?: $d['from_email']) ?></b> <span class="mu"><?= e(date('d/m/Y', strtotime((string)$d['msg_date']))) ?> · <?= e($d['acct'] ?? '') ?></span></div>
     <div><?= e($d['subject']) ?></div>
     <div class="mu"><?= e($d['orig_name']) ?><?= $d['amount'] !== null ? ' · סכום שזוהה: ' . e(budget_money($d['amount'])) : '' ?></div>
     <?php if ($d['reason'] !== ''): ?><div><span class="pill pending"><?= e($d['reason']) ?></span></div><?php endif; ?>
     <div class="mdb"><?php if ((string)$d['stored'] !== ''): ?><a class="btn sec" target="_blank" rel="noopener noreferrer" href="budget_mail.php?f=<?= (int)$d['id'] ?>">צפייה בקובץ</a><?php endif; ?>
       <?php if ($d['src_url'] !== '' && preg_match('~^https?://~i', (string)$d['src_url'])): ?><a class="btn sec" target="_blank" rel="noopener noreferrer" href="<?= e($d['src_url']) ?>">פתיחת הקישור</a><?php endif; ?></div>
-    <form method="post" class="mf"><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$d['id'] ?>">
-      <?php if ((string)$d['stored'] !== ''): ?><select name="tx" aria-label="תנועה"><option value="">— בחירת תנועה (<?= count($cand) ?> הצעות) —</option><?php foreach ($cand as $c): ?><option value="<?= (int)$c['id'] ?>"><?= e(date('d/m/y', strtotime((string)$c['tx_date'])) . ' · ' . $c['name'] . ' · ' . budget_money($c['amount'])) ?></option><?php endforeach; ?></select>
-      <input name="tx2" inputmode="numeric" placeholder="או מספר תנועה" aria-label="מספר תנועה">
-      <div class="mdb"><button name="act" value="assign">שיוך לתנועה</button><button name="act" value="delete" class="dg" data-confirm="למחוק את המסמך והקובץ?">מחיקה</button></div>
-      <?php else: ?><div class="mdb"><button name="act" value="delete" class="dg" data-confirm="למחוק את המסמך?">מחיקה</button></div><?php endif; ?></form></div>
+    <?php if ((string)$d['stored'] !== ''): $sup0 = $d['from_name'] ?: explode('@', (string)$d['from_email'])[0]; $cat0 = (string)(bpay_fill(['supplier' => $sup0])['category'] ?? ''); ?>
+    <form method="post" class="mf" id="d<?= (int)$d['id'] ?>"><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$d['id'] ?>">
+      <label>ספק<input name="supplier" value="<?= e($sup0) ?>" maxlength="150"></label>
+      <label>סכום<input name="total" inputmode="decimal" dir="ltr" value="<?= $d['amount'] !== null ? e(number_format((float)$d['amount'], 2, '.', '')) : '' ?>" placeholder="0.00"></label>
+      <label>קטגוריה<select name="category"><option value="">— בחירת קטגוריה —</option><?php foreach ($cats as $c): ?><option<?= $c === $cat0 ? ' selected' : '' ?>><?= e($c) ?></option><?php endforeach; ?></select></label>
+      <label>תאריך החשבונית<input name="inv_date" type="date" value="<?= e(substr((string)$d['msg_date'], 0, 10)) ?>"></label>
+      <div class="mdb"><button name="act" value="paid">שולם</button><button name="act" value="unpaid" class="sec">לא שולם: לתשלום</button></div>
+      <details><summary class="mu">או שיוך לתנועת בנק קיימת</summary>
+        <select name="tx" aria-label="תנועה"><option value="">— בחירת תנועה (<?= count($cand) ?> הצעות) —</option><?php foreach ($cand as $c): ?><option value="<?= (int)$c['id'] ?>"><?= e(date('d/m/y', strtotime((string)$c['tx_date'])) . ' · ' . $c['name'] . ' · ' . budget_money($c['amount'])) ?></option><?php endforeach; ?></select>
+        <input name="tx2" inputmode="numeric" placeholder="או מספר תנועה" aria-label="מספר תנועה"><div class="mdb"><button name="act" value="assign" class="sec">שיוך לתנועה</button></div></details>
+      <div class="mdb"><button name="act" value="delete" class="dg" data-confirm="למחוק את המסמך והקובץ?">מחיקה</button></div></form>
+    <?php else: ?><form method="post" class="mf"><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$d['id'] ?>"><div class="mdb"><button name="act" value="delete" class="dg" data-confirm="למחוק את המסמך?">מחיקה</button></div></form>
+    <?php endif; ?></div>
 <?php };
 page_head('חשבוניות ממייל');
 ?>
@@ -74,7 +96,7 @@ page_head('חשבוניות ממייל');
 <h2 id="accts">תיבות מחוברות</h2>
 <?php if ($accts): ?>
 <?php foreach ($accts as $a): ?>
-  <div class="card mdoc"><div class="mh"><b><?= e($a['label']) ?></b> <span class="mu"><?= e($a['email']) ?></span></div>
+  <div class="card mdoc" id="m<?= (int)$d['id'] ?>"><div class="mh"><b><?= e($a['label']) ?></b> <span class="mu"><?= e($a['email']) ?></span></div>
     <div class="mu">תיקייה: <?= e($a['folder']) ?> · שאיבה אחרונה: <?= $a['last_run'] ? e(date('d/m H:i', strtotime((string)$a['last_run']))) : '—' ?></div>
     <div><?= $a['last_err'] !== '' ? '<span class="er">' . e($a['last_err']) . '</span>' : ($a['active'] ? '<span class="ok">פעילה</span>' : '<span class="mu">מושבתת</span>') ?></div>
     <form method="post" class="mf"><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$a['id'] ?>"><div class="mdb"><button name="act" value="pull">משיכה עכשיו</button><button name="act" value="rescan" class="sec" data-confirm="לסרוק מחדש מהתאריך שהוגדר?">סריקה מחדש</button><button name="act" value="toggle" class="sec"><?= $a['active'] ? 'השבתה' : 'הפעלה' ?></button><button name="act" value="del" class="dg" data-confirm="להסיר את התיבה? הסיסמה תימחק מהמערכת.">הסרה</button></div></form></div>
